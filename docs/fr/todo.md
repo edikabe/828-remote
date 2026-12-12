@@ -1,0 +1,22 @@
+# TODO
+
+## À faire
+
+- [x] Documenter le protocole de communication local avec CueMix 5 : [notes de protocole](cuemix-protocol.md).
+- [x] Permettre de renseigner au démarrage l’hôte, le port et le numéro de série de la carte.
+- [x] Ajouter un mode interactif au clavier avec retour du trim MONITOR et pas large de 3 unités trim via Maj+flèche.
+- [x] Vérifier empiriquement dans CueMix la conversion MONITOR utilisée par le programme : trim 0–100 affiché comme 0 à −100 dB (correspondance rapportée par l’utilisateur, non officielle).
+- [x] Ajouter les commandes `mute` / `unmute` et la bascule interactive `m` pour le mute MONITOR.
+- [ ] Vérifier sur la 828 la polarité, l’état initial et l’effet réel de l’identifiant mute `139b0000`.
+- [x] Ajouter la bascule MONITOR mono/stéréo (`toggle-mono` / touche `o`), en exigeant un état initial connu.
+- [x] Confirmer l’identifiant MONITOR MONO `139a0000` (confirmation utilisateur).
+- [ ] Vérifier sur la 828 la polarité, l’effet matériel et l’état initial de MONITOR MONO `139a0000` (l’identifiant lui-même est confirmé).
+
+- [x] Identifier le chemin de contrôle réseau officiel : CueMix 5 via le réseau local, avec la 828 connectée en Ethernet (voir [les notes réseau](network-protocol.md)).
+- [ ] Lire le guide utilisateur et valider sur la 828 les prérequis précis : découverte réseau, adressage et sécurité/mot de passe.
+- [x] Tester avec CueMix 5 les commandes `up` / `down` sur la 828 ; l’utilisateur confirme le fonctionnement du volume MONITOR.
+- [ ] Déterminer si MOTU propose une API tierce supportée ; sinon préciser les risques d’utiliser le WebSocket local non documenté de CueMix 5.
+- [x] Valider sur la 828 l’identifiant MONITOR `13930000`, le format des messages/valeurs et l’effet réel sur les sorties moniteurs (confirmation utilisateur).
+- [x] Choisir Rust pour le programme de contrôle.
+- [x] Créer un premier CLI Rust local avec les commandes `up` et `down` (compilation et essai matériel validés).
+- [ ] Définir les spécifications de la télécommande physique : ESP32, potentiomètres, boutons et boîtier imprimé en 3D.

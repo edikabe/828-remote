@@ -2,13 +2,18 @@
 
 **Idiomas:** [English](README.md) · [Français](README.fr.md) · Español · [Deutsch](README.de.md)
 
+<p align="center">
+  <img src="https://cdn-data.motu.com/django_prod/filer_public/47/c7/47c7aa30-d21f-4d4f-954f-8c663ecf3644/828-hero-on-black-bkgnd2.jpg" width="800" alt="Interfaz de audio MOTU 828">
+</p>
+<p align="center"><sub>Imagen oficial del producto: <a href="https://motu.com/en-us/products/828/">página del producto MOTU 828</a></sub></p>
+
 ## Descripción
 
 Este proyecto tiene como objetivo desarrollar un control remoto para la MOTU 828 reciente (modelo de 2024, no el modelo antiguo). El objetivo a largo plazo es controlar la interfaz de audio a través de una red.
 
 ## Agradecimientos
 
-Muchas gracias al proyecto comunitario [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge), cuyo código proporcionó información valiosa sobre el protocolo de CueMix y el formato de los mensajes. CueMix-Bridge no es oficial y MOTU no documenta ni garantiza este protocolo. Consulta las [notas del protocolo de CueMix 5](docs/protocole-cuemix.md) para conocer los detalles técnicos y las limitaciones.
+Muchas gracias al proyecto comunitario [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge), cuyo código proporcionó información valiosa sobre el protocolo de CueMix y el formato de los mensajes. CueMix-Bridge no es oficial y MOTU no documenta ni garantiza este protocolo. Consulta las [notas del protocolo de CueMix 5](docs/es/cuemix-protocol.md) para conocer los detalles técnicos y las limitaciones.
 
 ## Primer paso: prototipo local en Rust
 
@@ -37,7 +42,7 @@ mise run control -- toggle-mono
 
 Las opciones de conexión `--host`, `--port` y `--serial` también se pueden definir con `MOTU_HOST`, `MOTU_PORT` y `MOTU_SERIAL`. `MOTU_WS_URL` reemplaza la URL completa. Para ver la ayuda, ejecuta `mise run control -- --help`.
 
-El control MONITOR y los comandos `up` / `down` han sido confirmados como funcionales por el usuario en su 828. Los demás parámetros de CueMix todavía no se han validado. Consulta las [notas sobre el protocolo de comunicación de CueMix 5](docs/protocole-cuemix.md).
+El control MONITOR y los comandos `up` / `down` han sido confirmados como funcionales por el usuario en su 828. Los demás parámetros de CueMix todavía no se han validado. Consulta las [notas sobre el protocolo de comunicación de CueMix 5](docs/es/cuemix-protocol.md).
 
 ## Objetivo a largo plazo
 
@@ -49,8 +54,9 @@ Construir un control remoto físico con componentes como:
 
 ## Documentación
 
-- [Arquitectura y responsabilidades de los componentes](docs/architecture.md)
-- [Protocolo de comunicación con CueMix 5](docs/protocole-cuemix.md)
-- [Notas sobre el protocolo de red](docs/protocole-reseau.md)
+- [Arquitectura y responsabilidades de los componentes](docs/es/architecture.md)
+- [Protocolo de comunicación con CueMix 5](docs/es/cuemix-protocol.md)
+- [Notas sobre el protocolo de red](docs/es/network-protocol.md)
+- [Lista de tareas del proyecto](docs/es/todo.md)
 
 Las especificaciones y decisiones del proyecto se documentarán en archivos Markdown a medida que avance el proyecto.

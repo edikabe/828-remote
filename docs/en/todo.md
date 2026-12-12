@@ -1,0 +1,22 @@
+# TODO
+
+## Open tasks
+
+- [x] Document the local communication protocol with CueMix 5: [protocol notes](cuemix-protocol.md).
+- [x] Allow the host, port, and device serial to be provided at startup.
+- [x] Add an interactive keyboard mode with MONITOR trim display and a 3-trim-unit step using Shift+Arrow.
+- [x] Empirically verify the MONITOR conversion used by the program: trim 0–100 displayed as 0 to −100 dB (user-reported mapping, unofficial).
+- [x] Add `mute` / `unmute` commands and the interactive `m` key for MONITOR mute.
+- [ ] Verify the polarity, initial state, and actual effect of Mute ID `139b0000` on the 828.
+- [x] Add the MONITOR mono/stereo toggle (`toggle-mono` / `o` key), requiring a known initial state.
+- [x] Confirm MONITOR MONO ID `139a0000` (user confirmation).
+- [ ] Verify the polarity, hardware effect, and initial state of MONITOR MONO `139a0000` on the 828 (the ID itself is confirmed).
+
+- [x] Identify the official network-control path: CueMix 5 over the local network, with the 828 connected by Ethernet (see [network notes](network-protocol.md)).
+- [ ] Read the user guide and verify exact prerequisites on the 828: network discovery, addressing, and security/password.
+- [x] Test `up` / `down` commands with CueMix 5 on the 828; the user confirmed MONITOR volume control works.
+- [ ] Determine whether MOTU offers a supported third-party API; otherwise document the risks of using CueMix 5's undocumented local WebSocket.
+- [x] Validate MONITOR ID `13930000`, message/value format, and actual effect on monitor outputs on the 828 (user confirmation).
+- [x] Choose Rust for the control program.
+- [x] Create a first local Rust CLI with `up` and `down` commands (build and hardware test confirmed).
+- [ ] Define the physical remote specifications: ESP32, potentiometers, buttons, and 3D-printed enclosure.

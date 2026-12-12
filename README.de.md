@@ -2,13 +2,18 @@
 
 **Sprachen:** [English](README.md) · [Français](README.fr.md) · [Español](README.es.md) · Deutsch
 
+<p align="center">
+  <img src="https://cdn-data.motu.com/django_prod/filer_public/47/c7/47c7aa30-d21f-4d4f-954f-8c663ecf3644/828-hero-on-black-bkgnd2.jpg" width="800" alt="MOTU-828-Audiointerface">
+</p>
+<p align="center"><sub>Offizielles Produktbild: <a href="https://motu.com/en-us/products/828/">MOTU-828-Produktseite</a></sub></p>
+
 ## Überblick
 
 Dieses Projekt soll eine Fernbedienung für die aktuelle MOTU 828 (Modell 2024, nicht das ältere Modell) entwickeln. Langfristig soll das Audiointerface über ein Netzwerk gesteuert werden können.
 
 ## Danksagung
 
-Ein großes Dankeschön an das Community-Projekt [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge). Dessen Quellcode lieferte wertvolle Informationen über das CueMix-Protokoll und das Nachrichtenformat. CueMix-Bridge ist ein inoffizielles Projekt; MOTU dokumentiert oder garantiert dieses Protokoll nicht. Technische Einzelheiten und Einschränkungen stehen in den [CueMix-5-Protokollnotizen](docs/protocole-cuemix.md).
+Ein großes Dankeschön an das Community-Projekt [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge). Dessen Quellcode lieferte wertvolle Informationen über das CueMix-Protokoll und das Nachrichtenformat. CueMix-Bridge ist ein inoffizielles Projekt; MOTU dokumentiert oder garantiert dieses Protokoll nicht. Technische Einzelheiten und Einschränkungen stehen in den [CueMix-5-Protokollnotizen](docs/de/cuemix-protocol.md).
 
 ## Erster Schritt: lokaler Rust-Prototyp
 
@@ -37,7 +42,7 @@ mise run control -- toggle-mono
 
 Die Verbindungsoptionen `--host`, `--port` und `--serial` können auch über `MOTU_HOST`, `MOTU_PORT` und `MOTU_SERIAL` gesetzt werden. `MOTU_WS_URL` überschreibt die vollständige URL. Hilfe gibt es mit `mise run control -- --help`.
 
-Die MONITOR-Steuerung und die Befehle `up` / `down` wurden vom Benutzer auf seiner 828 als funktionsfähig bestätigt. Andere CueMix-Parameter wurden noch nicht überprüft. Weitere Informationen enthalten die [CueMix-5-Protokollnotizen](docs/protocole-cuemix.md).
+Die MONITOR-Steuerung und die Befehle `up` / `down` wurden vom Benutzer auf seiner 828 als funktionsfähig bestätigt. Andere CueMix-Parameter wurden noch nicht überprüft. Weitere Informationen enthalten die [CueMix-5-Protokollnotizen](docs/de/cuemix-protocol.md).
 
 ## Langfristiges Ziel
 
@@ -49,8 +54,9 @@ Eine physische Fernbedienung mit Komponenten wie diesen bauen:
 
 ## Dokumentation
 
-- [Architektur und Zuständigkeiten der Komponenten](docs/architecture.md)
-- [Kommunikationsprotokoll mit CueMix 5](docs/protocole-cuemix.md)
-- [Hinweise zum Netzwerkprotokoll](docs/protocole-reseau.md)
+- [Architektur und Zuständigkeiten der Komponenten](docs/de/architecture.md)
+- [Kommunikationsprotokoll mit CueMix 5](docs/de/cuemix-protocol.md)
+- [Hinweise zum Netzwerkprotokoll](docs/de/network-protocol.md)
+- [Projektaufgabenliste](docs/de/todo.md)
 
 Spezifikationen und Projektentscheidungen werden im weiteren Verlauf in Markdown-Dateien dokumentiert.

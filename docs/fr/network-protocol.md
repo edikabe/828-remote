@@ -10,7 +10,7 @@ CueMix 5 permet de contrôler les réglages et le mixage. La documentation comme
 
 Le prototype `828-remote` se connecte au WebSocket local utilisé par CueMix 5, sur l’ordinateur où tourne l’application. L’endpoint est de la forme `ws://127.0.0.1:1281/<numéro-de-série>`. Le fonctionnement du contrôle MONITOR a été confirmé localement sur la 828 de l’utilisateur.
 
-Cet endpoint est une interface locale non documentée par MOTU, pas une API réseau officiellement supportée. `127.0.0.1` désigne la machine qui exécute CueMix 5 ; cela ne prouve pas qu’un client distant puisse joindre directement le WebSocket, ni que modifier l’hôte suffise. Le format des messages et les contrôles effectivement validés sont décrits dans [Protocole de communication avec CueMix 5](protocole-cuemix.md).
+Cet endpoint est une interface locale non documentée par MOTU, pas une API réseau officiellement supportée. `127.0.0.1` désigne la machine qui exécute CueMix 5 ; cela ne prouve pas qu’un client distant puisse joindre directement le WebSocket, ni que modifier l’hôte suffise. Le format des messages et les contrôles effectivement validés sont décrits dans [Protocole de communication avec CueMix 5](cuemix-protocol.md).
 
 ## Prérequis identifiés et points à vérifier
 
@@ -29,7 +29,7 @@ Cet endpoint est une interface locale non documentée par MOTU, pas une API rés
 | Connexion locale du prototype au WebSocket de CueMix 5 | Fonctionnement confirmé sur la 828 de l’utilisateur |
 | Accès distant direct au WebSocket local | Non établi ; ne pas supposer qu’il est accessible sur le réseau |
 | API publique documentée/supportée par MOTU pour un client tiers | Non identifiée |
-| Contrôle MONITOR via le WebSocket local | Identifiant, écriture et effet confirmés sur la 828 de l’utilisateur ; détails dans [les notes de protocole](protocole-cuemix.md) |
+| Contrôle MONITOR via le WebSocket local | Identifiant, écriture et effet confirmés sur la 828 de l’utilisateur ; détails dans [les notes de protocole](cuemix-protocol.md) |
 | MIDI CC ou autre commande MIDI pour le contrôle MONITOR | Non confirmé ; ne pas supposer |
 | Découverte, authentification et adressage précis | À vérifier dans le guide et sur l’appareil |
 

@@ -2,13 +2,18 @@
 
 **Languages:** English · [Français](README.fr.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
+<p align="center">
+  <img src="https://cdn-data.motu.com/django_prod/filer_public/47/c7/47c7aa30-d21f-4d4f-954f-8c663ecf3644/828-hero-on-black-bkgnd2.jpg" width="800" alt="MOTU 828 audio interface">
+</p>
+<p align="center"><sub>Official product image: <a href="https://motu.com/en-us/products/828/">MOTU 828 product page</a></sub></p>
+
 ## Overview
 
 This project aims to build a remote control for the recent (2024) MOTU 828, not the older model. The long-term goal is to control the audio interface over a network.
 
 ## Acknowledgements
 
-A big thank-you to the community project [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge). Its code provided valuable information about the CueMix protocol and message formats. CueMix-Bridge is unofficial, and MOTU does not document or guarantee this protocol. See the [CueMix 5 protocol notes](docs/protocole-cuemix.md) for technical details and limitations.
+A big thank-you to the community project [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge). Its code provided valuable information about the CueMix protocol and message formats. CueMix-Bridge is unofficial, and MOTU does not document or guarantee this protocol. See the [CueMix 5 protocol notes](docs/en/cuemix-protocol.md) for technical details and limitations.
 
 ## First step: local Rust prototype
 
@@ -37,7 +42,7 @@ mise run control -- toggle-mono
 
 The connection options `--host`, `--port`, and `--serial` can also be set with `MOTU_HOST`, `MOTU_PORT`, and `MOTU_SERIAL`. `MOTU_WS_URL` overrides the full URL. For help, run `mise run control -- --help`.
 
-The MONITOR control and the `up`/`down` commands have been confirmed working by the user on their 828. Other CueMix parameters have not yet been validated. See the [CueMix 5 communication protocol](docs/protocole-cuemix.md).
+The MONITOR control and the `up`/`down` commands have been confirmed working by the user on their 828. Other CueMix parameters have not yet been validated. See the [CueMix 5 communication protocol](docs/en/cuemix-protocol.md).
 
 ## Long-term goal
 
@@ -49,8 +54,9 @@ Build a physical remote with components such as:
 
 ## Documentation
 
-- [Architecture and component responsibilities](docs/architecture.md)
-- [CueMix 5 communication protocol](docs/protocole-cuemix.md)
-- [Network protocol notes](docs/protocole-reseau.md)
+- [Architecture and component responsibilities](docs/en/architecture.md)
+- [CueMix 5 communication protocol](docs/en/cuemix-protocol.md)
+- [Network protocol notes](docs/en/network-protocol.md)
+- [Project task list](docs/en/todo.md)
 
 Project specifications and decisions will be recorded in Markdown files as the project evolves.

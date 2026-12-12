@@ -30,7 +30,7 @@ La relation `dB = -trim` est une observation empirique confirmée pour la config
 
 Seule brique autorisée à connaître le WebSocket CueMix, ses identifiants binaires, le format des paquets et leur interprétation. Elle traduit les opérations métier en messages CueMix, maintient la connexion et remonte les événements/états. Elle doit tolérer l’absence de réponse, les déconnexions et les valeurs non reconnues.
 
-Les identifiants et trames non documentés officiellement restent confinés dans cet adaptateur et sont référencés dans `docs/protocole-cuemix.md`. Les contrôles non validés sur le matériel doivent être marqués comme tels.
+Les identifiants et trames non documentés officiellement restent confinés dans cet adaptateur et sont référencés dans `cuemix-protocol.md`. Les contrôles non validés sur le matériel doivent être marqués comme tels.
 
 ### 4. Service passerelle (futur)
 

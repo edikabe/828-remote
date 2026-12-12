@@ -1,0 +1,70 @@
+# Architecture and Responsibilities
+
+## Guiding principle
+
+Responsibilities should remain separate: the physical remote must not know CueMix's proprietary details, and user interfaces must not construct MOTU protocol packets directly. CueMix exchanges observed so far are unofficial and should remain isolated and replaceable.
+
+## Current state
+
+The `828-remote` prototype is a Rust program that runs on the computer where CueMix 5 is running. It connects to CueMix's local WebSocket and controls the MONITOR trim. It also offers Mute and MONO controls whose parameter IDs are documented, but whose hardware effects still need validation.
+
+Code is separated by responsibility: `src/command.rs` defines the `ControlCommand` enum, control state, and synchronous `Command` trait, which applies an intent and may produce an abstract action. The CLI parser and keyboard decoder translate their triggers into the same enum; neither constructs protocol frames. `src/protocol.rs` centralizes named CueMix parameter IDs, action encoding, and event decoding. `src/main.rs` orchestrates triggers, the WebSocket transport, and the terminal interface. A future network input can therefore call the same command layer without depending on keyboard input or the binary protocol.
+
+The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, polarity, and initial reported state still need verification; Mute ID `139b0000` is also unverified.
+
+## Target components
+
+### 1. Command interfaces
+
+- **Local CLI (existing):** connection settings, interactive mode, and one-shot commands (`up`, `down`, `mute`, `unmute`). Presents state and errors to the user.
+- **Network API (future):** receives commands from the ESP32 remote and returns useful state. It exposes stable domain operations, not CueMix IDs or protocol bytes.
+- Interfaces call the control layer; they do not talk to the CueMix WebSocket directly.
+
+### 2. Domain control
+
+Defines transport-independent operations, for example: set MONITOR level, raise/lower level, enable/disable mute, toggle MONITOR mono/stereo, and read known state. This layer owns limits, semantics, and unit conversions.
+
+The `dB = -trim` relationship is an empirical observation confirmed for the user's current setup, not an official MOTU rule. Unknown state must remain unknown: do not invent a state to perform a toggle (Mute or MONO).
+
+### 3. CueMix 5 adapter (existing, to be isolated)
+
+The only component allowed to know the CueMix WebSocket, binary IDs, packet format, and their interpretation. It translates domain operations into CueMix messages, maintains the connection, and reports events/state. It must handle missing responses, disconnections, and unrecognized values.
+
+IDs and frames not officially documented remain confined to this adapter and are documented in `cuemix-protocol.md`. Controls not validated on hardware must be marked as such.
+
+### 4. Gateway service (future)
+
+Runs on the computer connected to CueMix 5. It links the network API to the control layer and therefore to the CueMix adapter. It must not become a second place where the MOTU protocol is reimplemented. Network exposure, possible authentication, and transport choice (HTTP, WebSocket, or another option) must be specified before implementation.
+
+The current program is not yet a network proxy: it controls CueMix locally and does not relay requests from another device.
+
+### 5. ESP32 remote (future)
+
+Reads potentiometers and buttons, applies required hardware processing (for example, filtering and debouncing), then sends domain commands through the network API. It contains no CueMix IDs, proprietary packet logic, or CueMix parameter-conversion decisions.
+
+## Diagram
+
+```mermaid
+flowchart LR
+    CLI["Local CLI<br/>(existing)"] <--> CTRL["Domain control<br/>(to extract)"]
+    CTRL <--> ADAPTER["CueMix 5 access<br/>(to isolate)"]
+    ADAPTER <--> CQM["CueMix 5"]
+    CQM <--> MOTU["MOTU 828"]
+
+    ESP["ESP32 remote<br/>(future)"] <-.-> API["Network API<br/>(future)"]
+    API <-.-> GW["Gateway service<br/>(future)"]
+    GW <-.-> CTRL
+```
+
+Solid lines represent the current local path; dotted lines represent network components to be built. Bidirectional arrows represent commands sent to the interface and state returned to the user interfaces.
+
+The local CLI reuses domain control and the adapter without going through the network API.
+
+## Evolution rules
+
+- Do not couple the ESP32 to the proprietary CueMix protocol.
+- Do not make domain logic depend on keyboard keys, network transport, or CueMix bytes.
+- Centralize CueMix IDs, encoders, and decoders in the adapter.
+- Separate state confirmed by CueMix from state merely requested by an interface.
+- Test conversions, limits, unknown states, and encodings without hardware; document hardware validation separately.
+- Choose network protocol, authentication, and gateway deployment only when specifying that component.

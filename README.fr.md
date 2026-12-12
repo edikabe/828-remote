@@ -2,13 +2,18 @@
 
 **Langues :** [English](README.md) · Français · [Español](README.es.md) · [Deutsch](README.de.md)
 
+<p align="center">
+  <img src="https://cdn-data.motu.com/django_prod/filer_public/47/c7/47c7aa30-d21f-4d4f-954f-8c663ecf3644/828-hero-on-black-bkgnd2.jpg" width="800" alt="Interface audio MOTU 828">
+</p>
+<p align="center"><sub>Image officielle du produit : <a href="https://motu.com/en-us/products/828/">page produit MOTU 828</a></sub></p>
+
 ## Présentation
 
 Ce projet vise à développer une télécommande déportée pour la MOTU 828 récente (modèle 2024, et non l’ancien modèle). L’objectif à terme est de contrôler la carte son à travers le réseau.
 
 ## Remerciements
 
-Un grand merci au projet communautaire [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge), dont l’analyse du code a fourni des informations précieuses sur le protocole CueMix et le format des messages. CueMix-Bridge est un projet non officiel et MOTU ne documente ni ne garantit ce protocole. Voir les [notes sur le protocole CueMix 5](docs/protocole-cuemix.md) pour les détails techniques et les limites.
+Un grand merci au projet communautaire [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge), dont l’analyse du code a fourni des informations précieuses sur le protocole CueMix et le format des messages. CueMix-Bridge est un projet non officiel et MOTU ne documente ni ne garantit ce protocole. Voir les [notes sur le protocole CueMix 5](docs/fr/cuemix-protocol.md) pour les détails techniques et les limites.
 
 ## Première étape : prototype local en Rust
 
@@ -37,7 +42,7 @@ mise run control -- toggle-mono
 
 Les options `--host`, `--port` et `--serial` peuvent aussi être définies avec `MOTU_HOST`, `MOTU_PORT` et `MOTU_SERIAL`. `MOTU_WS_URL` remplace l’URL complète. Pour afficher l’aide : `mise run control -- --help`.
 
-Le contrôle MONITOR et les commandes `up` / `down` ont été confirmés fonctionnels par l’utilisateur sur sa 828. Les autres paramètres CueMix n’ont pas encore été validés. Voir les [notes sur le protocole de communication CueMix 5](docs/protocole-cuemix.md).
+Le contrôle MONITOR et les commandes `up` / `down` ont été confirmés fonctionnels par l’utilisateur sur sa 828. Les autres paramètres CueMix n’ont pas encore été validés. Voir les [notes sur le protocole de communication CueMix 5](docs/fr/cuemix-protocol.md).
 
 ## Objectif à terme
 
@@ -49,8 +54,9 @@ Construire une télécommande physique comprenant notamment :
 
 ## Documentation
 
-- [Architecture et responsabilités des composants](docs/architecture.md)
-- [Protocole de communication avec CueMix 5](docs/protocole-cuemix.md)
-- [Notes sur le protocole réseau](docs/protocole-reseau.md)
+- [Architecture et responsabilités des composants](docs/fr/architecture.md)
+- [Protocole de communication avec CueMix 5](docs/fr/cuemix-protocol.md)
+- [Notes sur le protocole réseau](docs/fr/network-protocol.md)
+- [Liste des tâches du projet](docs/fr/todo.md)
 
 Les spécifications et les décisions du projet seront consignées dans des fichiers Markdown au fil de son évolution.

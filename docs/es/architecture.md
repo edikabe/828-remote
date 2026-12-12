@@ -1,0 +1,70 @@
+# Arquitectura y responsabilidades
+
+## Principio rector
+
+Las responsabilidades deben mantenerse separadas: el mando físico no debe conocer los detalles propietarios de CueMix y las interfaces de usuario no deben construir directamente los paquetes del protocolo MOTU. Los intercambios observados de CueMix no son oficiales y deben permanecer aislados y ser reemplazables.
+
+## Estado actual
+
+El prototipo `828-remote` es un programa Rust que se ejecuta en el ordenador donde funciona CueMix 5. Se conecta al WebSocket local de CueMix y controla el trim MONITOR. También ofrece controles de Mute y MONO cuyos identificadores están documentados, pero cuyos efectos en el hardware aún deben validarse.
+
+El código está separado por responsabilidades: `src/command.rs` define el enum `ControlCommand`, el estado de control y el trait síncrono `Command`, que aplica una intención y puede producir una acción abstracta. El analizador de CLI y el decodificador del teclado traducen sus activadores al mismo enum; ninguno construye tramas. `src/protocol.rs` centraliza los identificadores CueMix con nombre, la codificación de acciones y la decodificación de eventos. `src/main.rs` coordina los activadores, el transporte WebSocket y la interfaz de terminal. Así, una futura entrada de red podrá llamar a la misma capa de comandos sin depender del teclado ni del protocolo binario.
+
+El usuario confirmó el ID MONITOR MONO `139a0000`. Su efecto en el hardware, la polaridad y el estado inicial recibido aún deben verificarse; el ID Mute `139b0000` tampoco está validado.
+
+## Componentes previstos
+
+### 1. Interfaces de comandos
+
+- **CLI local (existente):** parámetros de conexión, modo interactivo y comandos puntuales (`up`, `down`, `mute`, `unmute`). Presenta al usuario el estado y los errores.
+- **API de red (futura):** recibe comandos del mando ESP32 y devuelve el estado útil. Expone operaciones de dominio estables, no IDs CueMix ni bytes del protocolo.
+- Las interfaces llaman a la capa de control; no se comunican directamente con el WebSocket de CueMix.
+
+### 2. Control de dominio
+
+Define operaciones independientes del transporte, por ejemplo: ajustar el nivel MONITOR, subirlo/bajarlo, activar/desactivar el mute, alternar MONITOR entre mono y estéreo y consultar el estado conocido. Esta capa gestiona límites, semántica y conversiones de unidades.
+
+La relación `dB = -trim` es una observación empírica confirmada para la configuración actual del usuario, no una regla oficial de MOTU. Los estados desconocidos deben seguir siendo desconocidos: no se debe inventar un estado para alternar Mute o MONO.
+
+### 3. Adaptador de CueMix 5 (existente, por aislar)
+
+Es el único componente autorizado a conocer el WebSocket de CueMix, sus IDs binarios, el formato de los paquetes y su interpretación. Traduce las operaciones de dominio a mensajes CueMix, mantiene la conexión y comunica los eventos/estados. Debe tolerar la ausencia de respuestas, las desconexiones y los valores desconocidos.
+
+Los IDs y las tramas que MOTU no documenta oficialmente permanecen confinados en este adaptador y se describen en `cuemix-protocol.md`. Los controles que no se hayan validado en el hardware deben indicarse como tales.
+
+### 4. Servicio de pasarela (futuro)
+
+Se ejecuta en el ordenador conectado a CueMix 5. Enlaza la API de red con la capa de control y, por tanto, con el adaptador CueMix. No debe convertirse en un segundo lugar donde se vuelva a implementar el protocolo MOTU. Antes de implementarlo habrá que especificar la exposición a la red, una posible autenticación y el transporte (HTTP, WebSocket u otro).
+
+El programa actual aún no es un proxy de red: controla CueMix localmente y no retransmite solicitudes de otro dispositivo.
+
+### 5. Mando ESP32 (futuro)
+
+Lee potenciómetros y botones, aplica el procesamiento de hardware necesario (por ejemplo, filtrado y eliminación de rebotes) y envía comandos de dominio mediante la API de red. No contiene IDs CueMix, lógica de paquetes propietarios ni decisiones sobre la conversión de parámetros CueMix.
+
+## Diagrama
+
+```mermaid
+flowchart LR
+    CLI["CLI local<br/>(existente)"] <--> CTRL["Control de dominio<br/>(por extraer)"]
+    CTRL <--> ADAPTER["Acceso a CueMix 5<br/>(por aislar)"]
+    ADAPTER <--> CQM["CueMix 5"]
+    CQM <--> MOTU["MOTU 828"]
+
+    ESP["Mando ESP32<br/>(futuro)"] <-.-> API["API de red<br/>(futura)"]
+    API <-.-> GW["Servicio de pasarela<br/>(futuro)"]
+    GW <-.-> CTRL
+```
+
+Las líneas continuas representan el flujo local actual; las discontinuas, los componentes de red que se construirán. Las flechas bidireccionales representan los comandos enviados a la interfaz y el estado devuelto a las interfaces de usuario.
+
+La CLI local reutiliza el control de dominio y el adaptador sin pasar por la API de red.
+
+## Reglas de evolución
+
+- No acoplar el ESP32 al protocolo propietario de CueMix.
+- No hacer que la lógica de dominio dependa de las teclas, del transporte de red ni de los bytes CueMix.
+- Centralizar los IDs, codificadores y decodificadores CueMix en el adaptador.
+- Separar el estado confirmado por CueMix del estado simplemente solicitado por una interfaz.
+- Probar conversiones, límites, estados desconocidos y codificaciones sin hardware; documentar aparte las validaciones en el dispositivo.
+- Elegir el protocolo de red, la autenticación y el despliegue de la pasarela al especificar ese componente.
