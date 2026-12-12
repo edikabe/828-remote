@@ -1,0 +1,10 @@
+[tools]
+rust = "1.100.1"
+
+[tasks.build]
+description = "Compile le contrôleur MOTU"
+run = "cargo build"
+
+[tasks.control]
+description = "Lance 828 Remote (ex. mise run control -- up)"
+run = "cargo run --"

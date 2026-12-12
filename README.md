@@ -1,0 +1,56 @@
+# 828-remote — network remote for the MOTU 828
+
+**Languages:** English · [Français](README.fr.md) · [Español](README.es.md) · [Deutsch](README.de.md)
+
+## Overview
+
+This project aims to build a remote control for the recent (2024) MOTU 828, not the older model. The long-term goal is to control the audio interface over a network.
+
+## Acknowledgements
+
+A big thank-you to the community project [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge). Its code provided valuable information about the CueMix protocol and message formats. CueMix-Bridge is unofficial, and MOTU does not document or guarantee this protocol. See the [CueMix 5 protocol notes](docs/protocole-cuemix.md) for technical details and limitations.
+
+## First step: local Rust prototype
+
+The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it starts in interactive mode: ↑ raises the monitor level by 1 dB, ↓ lowers it, and Shift+↑/↓ changes it by 3 dB. Press `m` to toggle MONITOR mute, `o` to toggle MONITOR mono/stereo, and `q` or Esc to quit. The display shows the current level in dB, the raw CueMix trim (0–100), and Mute/Mono state as ON/OFF (or `?` when unknown).
+
+The `dB = -trim` mapping was empirically confirmed by the user on their 828. It is an observation, not an official MOTU protocol specification.
+
+```sh
+mise install
+mise run build
+mise run control --
+mise run control -- interactive
+```
+
+The interactive `m` key toggles MONITOR mute only if its current state has been received from CueMix. One-shot `mute` and `unmute` commands force mute on or off. `toggle-mono` toggles MONITOR between mono and stereo only when the current state is known. The MONITOR MONO ID `139a0000` was confirmed by the user; its hardware effect, polarity, and initial-state behavior still need verification on the 828. The Mute ID `139b0000` and its behavior also remain unverified. One-shot `up` and `down` commands are available as well.
+
+The example device serial is the fictional placeholder `828E0000XX`; replace it with your own serial using `--serial` or `MOTU_SERIAL`. The application defaults to `127.0.0.1:1281`:
+
+```sh
+mise run control -- --host 192.168.1.20 --port 1281 --serial 828E0000XX interactive
+mise run control -- --host 127.0.0.1 --port 1281 --serial 828E0000XX up
+mise run control -- mute
+mise run control -- unmute
+mise run control -- toggle-mono
+```
+
+The connection options `--host`, `--port`, and `--serial` can also be set with `MOTU_HOST`, `MOTU_PORT`, and `MOTU_SERIAL`. `MOTU_WS_URL` overrides the full URL. For help, run `mise run control -- --help`.
+
+The MONITOR control and the `up`/`down` commands have been confirmed working by the user on their 828. Other CueMix parameters have not yet been validated. See the [CueMix 5 communication protocol](docs/protocole-cuemix.md).
+
+## Long-term goal
+
+Build a physical remote with components such as:
+
+- an ESP32;
+- potentiometers and buttons;
+- a 3D-printed enclosure (PLA or another material).
+
+## Documentation
+
+- [Architecture and component responsibilities](docs/architecture.md)
+- [CueMix 5 communication protocol](docs/protocole-cuemix.md)
+- [Network protocol notes](docs/protocole-reseau.md)
+
+Project specifications and decisions will be recorded in Markdown files as the project evolves.

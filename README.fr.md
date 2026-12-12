@@ -1,0 +1,56 @@
+# 828-remote — télécommande réseau pour MOTU 828
+
+**Langues :** [English](README.md) · Français · [Español](README.es.md) · [Deutsch](README.de.md)
+
+## Présentation
+
+Ce projet vise à développer une télécommande déportée pour la MOTU 828 récente (modèle 2024, et non l’ancien modèle). L’objectif à terme est de contrôler la carte son à travers le réseau.
+
+## Remerciements
+
+Un grand merci au projet communautaire [CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge), dont l’analyse du code a fourni des informations précieuses sur le protocole CueMix et le format des messages. CueMix-Bridge est un projet non officiel et MOTU ne documente ni ne garantit ce protocole. Voir les [notes sur le protocole CueMix 5](docs/protocole-cuemix.md) pour les détails techniques et les limites.
+
+## Première étape : prototype local en Rust
+
+Le programme **828-remote** se connecte au WebSocket de CueMix 5. Le paquet Cargo s’appelle `remote-828`, car Rust n’autorise pas les noms de paquet commençant par un chiffre. Sans commande, le programme démarre en mode interactif : ↑ augmente le niveau MONITOR de 1 dB, ↓ le diminue, et Maj+↑/↓ change le niveau de 3 dB. `m` bascule le mute MONITOR, `o` bascule MONITOR entre mono et stéréo, et `q` ou Échap quitte. L’écran affiche le niveau en dB, le trim brut CueMix (0–100) et l’état Mute/Mono (ON/OFF, ou `?` si inconnu).
+
+La correspondance `dB = -trim` a été confirmée empiriquement par l’utilisateur sur sa 828. Il s’agit d’une observation, pas d’une spécification officielle du protocole MOTU.
+
+```sh
+mise install
+mise run build
+mise run control --
+mise run control -- interactive
+```
+
+La touche `m` bascule le mute MONITOR uniquement si son état courant a été reçu de CueMix. Les commandes ponctuelles `mute` et `unmute` forcent respectivement le mute actif et inactif. `toggle-mono` bascule MONITOR entre mono et stéréo uniquement si l’état courant est connu. L’identifiant MONITOR MONO `139a0000` a été confirmé par l’utilisateur ; son effet matériel, sa polarité et son état initial restent à vérifier sur la 828. L’identifiant Mute `139b0000` et son comportement restent également à vérifier. Les commandes ponctuelles `up` et `down` sont aussi disponibles.
+
+Le numéro de série indiqué dans les exemples (`828E0000XX`) est fictif ; remplace-le par le tien avec `--serial` ou `MOTU_SERIAL`. L’application utilise par défaut `127.0.0.1:1281` :
+
+```sh
+mise run control -- --host 192.168.1.20 --port 1281 --serial 828E0000XX interactive
+mise run control -- --host 127.0.0.1 --port 1281 --serial 828E0000XX up
+mise run control -- mute
+mise run control -- unmute
+mise run control -- toggle-mono
+```
+
+Les options `--host`, `--port` et `--serial` peuvent aussi être définies avec `MOTU_HOST`, `MOTU_PORT` et `MOTU_SERIAL`. `MOTU_WS_URL` remplace l’URL complète. Pour afficher l’aide : `mise run control -- --help`.
+
+Le contrôle MONITOR et les commandes `up` / `down` ont été confirmés fonctionnels par l’utilisateur sur sa 828. Les autres paramètres CueMix n’ont pas encore été validés. Voir les [notes sur le protocole de communication CueMix 5](docs/protocole-cuemix.md).
+
+## Objectif à terme
+
+Construire une télécommande physique comprenant notamment :
+
+- un ESP32 ;
+- des potentiomètres et des boutons ;
+- un boîtier conçu pour être imprimé en 3D (PLA ou autre matériau).
+
+## Documentation
+
+- [Architecture et responsabilités des composants](docs/architecture.md)
+- [Protocole de communication avec CueMix 5](docs/protocole-cuemix.md)
+- [Notes sur le protocole réseau](docs/protocole-reseau.md)
+
+Les spécifications et les décisions du projet seront consignées dans des fichiers Markdown au fil de son évolution.
