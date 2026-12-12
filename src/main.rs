@@ -14,14 +14,18 @@ use std::{
     env,
     error::Error,
     io::{self, Write},
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tokio::time::timeout;
+use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const DEFAULT_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 1281;
 const DEFAULT_SERIAL: &str = "828E0000XX";
+const HOLD_REPEAT_INTERVAL: Duration = Duration::from_millis(250);
+const HOLD_TICKER_INTERVAL: Duration = Duration::from_millis(25);
+const KEY_REPEAT_TIMEOUT: Duration = Duration::from_millis(250);
+const INITIAL_REPEAT_DELAY: Duration = Duration::from_millis(750);
 
 fn decode_key(code: KeyCode, modifiers: KeyModifiers) -> Option<KeyInput> {
     match code {
@@ -73,6 +77,61 @@ fn trim_to_db(trim: u8) -> i16 {
 enum Mode {
     Interactive,
     Command(ControlCommand),
+}
+
+#[derive(Clone, Copy)]
+struct HeldArrow {
+    direction: Direction,
+    started_at: Instant,
+    last_event_at: Instant,
+    saw_repeat: bool,
+    next_tick_at: Instant,
+}
+
+impl HeldArrow {
+    fn new(direction: Direction, now: Instant) -> Self {
+        Self {
+            direction,
+            started_at: now,
+            last_event_at: now,
+            saw_repeat: false,
+            next_tick_at: now + HOLD_REPEAT_INTERVAL,
+        }
+    }
+
+    fn observe_repeat(&mut self, now: Instant) {
+        self.last_event_at = now;
+        self.saw_repeat = true;
+    }
+
+    fn is_active(self, now: Instant) -> bool {
+        let since_last_event = now.saturating_duration_since(self.last_event_at);
+        if self.saw_repeat {
+            since_last_event <= KEY_REPEAT_TIMEOUT
+        } else {
+            now.saturating_duration_since(self.started_at) <= INITIAL_REPEAT_DELAY
+        }
+    }
+}
+
+fn arrow_direction(code: KeyCode) -> Option<Direction> {
+    match code {
+        KeyCode::Up => Some(Direction::Louder),
+        KeyCode::Down => Some(Direction::Quieter),
+        _ => None,
+    }
+}
+
+fn hold_step(held_for: Duration) -> u8 {
+    if held_for < Duration::from_secs(1) {
+        1
+    } else if held_for < Duration::from_secs(3) {
+        2
+    } else if held_for < Duration::from_secs(5) {
+        3
+    } else {
+        5
+    }
 }
 
 #[tokio::main]
@@ -288,30 +347,76 @@ where
     let raw_mode = RawMode::enable()?;
     let mut events = EventStream::new();
     let (mut sink, mut stream) = socket.split();
-    println!("↑/↓ +/-1 dB; Maj+↑/↓ +/-3 dB\nm mute; o mono; q/Esc quitter");
+    let mut hold_ticker = interval(HOLD_TICKER_INTERVAL);
+    hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    hold_ticker.tick().await;
+    let mut held_arrow: Option<HeldArrow> = None;
+    println!("↑/↓ +/-1 dB (maintenir: accélère)\nMaj+↑/↓ +/-3 dB; m mute; o mono\nq/Esc: quitter");
     render_status(state)?;
 
     loop {
         tokio::select! {
             event = events.next() => {
                 match event {
-                    Some(Ok(TerminalEvent::Key(key))) if key.kind == KeyEventKind::Press => {
-                        match decode_key(key.code, key.modifiers) {
-                            Some(KeyInput::Quit) => break,
-                            Some(KeyInput::Command(command)) => {
-                                let unknown_state_notice = match command {
-                                    ControlCommand::ToggleMute if state.muted.is_none() => Some("Mute inconnu : changez le mute dans CueMix pour synchroniser l’état."),
-                                    ControlCommand::ToggleMono if state.mono.is_none() => Some("MONO inconnu : changez le réglage dans CueMix pour synchroniser l’état."),
-                                    _ => None,
-                                };
-                                if let Some(notice) = unknown_state_notice {
-                                    unknown_notice(notice).await?;
-                                } else {
-                                    send_command(&mut sink, &mut state, command).await?;
+                    Some(Ok(TerminalEvent::Key(key))) => {
+                        let now = Instant::now();
+                        match key.kind {
+                            KeyEventKind::Release => {
+                                let released_arrow = arrow_direction(key.code);
+                                if held_arrow.is_some_and(|held| Some(held.direction) == released_arrow) {
+                                    held_arrow = None;
                                 }
-                                render_status(state)?;
                             }
-                            None => {}
+                            KeyEventKind::Press | KeyEventKind::Repeat => {
+                                let plain_arrow = arrow_direction(key.code)
+                                    .filter(|_| key.modifiers == KeyModifiers::NONE);
+                                if let Some(direction) = plain_arrow {
+                                    let is_repeat = held_arrow.is_some_and(|held| {
+                                        held.direction == direction
+                                            && (key.kind == KeyEventKind::Repeat
+                                                || if held.saw_repeat {
+                                                    now.saturating_duration_since(held.last_event_at)
+                                                        <= KEY_REPEAT_TIMEOUT
+                                                } else {
+                                                    now.saturating_duration_since(held.started_at)
+                                                        <= INITIAL_REPEAT_DELAY
+                                                })
+                                    });
+                                    if is_repeat {
+                                        if let Some(held) = held_arrow.as_mut() {
+                                            held.observe_repeat(now);
+                                        }
+                                    } else {
+                                        held_arrow = Some(HeldArrow::new(direction, now));
+                                        send_command(
+                                            &mut sink,
+                                            &mut state,
+                                            ControlCommand::AdjustMonitor(direction, 1),
+                                        )
+                                        .await?;
+                                        render_status(state)?;
+                                    }
+                                } else if key.kind == KeyEventKind::Press {
+                                    held_arrow = None;
+                                    match decode_key(key.code, key.modifiers) {
+                                        Some(KeyInput::Quit) => break,
+                                        Some(KeyInput::Command(command)) => {
+                                            let unknown_state_notice = match command {
+                                                ControlCommand::ToggleMute if state.muted.is_none() => Some("Mute inconnu : changez le mute dans CueMix pour synchroniser l’état."),
+                                                ControlCommand::ToggleMono if state.mono.is_none() => Some("MONO inconnu : changez le réglage dans CueMix pour synchroniser l’état."),
+                                                _ => None,
+                                            };
+                                            if let Some(notice) = unknown_state_notice {
+                                                unknown_notice(notice).await?;
+                                            } else {
+                                                send_command(&mut sink, &mut state, command).await?;
+                                            }
+                                            render_status(state)?;
+                                        }
+                                        None => {}
+                                    }
+                                }
+                            }
                         }
                     }
                     Some(Ok(TerminalEvent::Resize(_, _))) => render_status(state)?,
@@ -341,6 +446,26 @@ where
                     None => break,
                 }
             }
+            _ = hold_ticker.tick() => {
+                let now = Instant::now();
+                if held_arrow.is_some_and(|held| !held.is_active(now)) {
+                    held_arrow = None;
+                }
+                let repeat_command = held_arrow.as_mut().and_then(|held| {
+                    if held.saw_repeat && now >= held.next_tick_at {
+                        let held_for = now.saturating_duration_since(held.started_at);
+                        let step = hold_step(held_for);
+                        held.next_tick_at = now + HOLD_REPEAT_INTERVAL;
+                        Some(ControlCommand::AdjustMonitor(held.direction, step))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(command) = repeat_command {
+                    send_command(&mut sink, &mut state, command).await?;
+                    render_status(state)?;
+                }
+            }
         }
     }
 
@@ -361,9 +486,8 @@ fn status_text(state: ControlState) -> String {
         None => "?",
     };
     format!(
-        "MONITOR: {}dB ({}/100) | Mute {} | Mono {}",
+        "MONITOR: {}dB | Mute {} | Mono {}",
         trim_to_db(state.trim),
-        state.trim,
         status(state.muted),
         status(state.mono)
     )
@@ -375,9 +499,8 @@ fn compact_status_text(state: ControlState) -> String {
         None => "?",
     };
     format!(
-        "MON: {}dB {}/100 | M:{} O:{}",
+        "MON: {}dB | M:{} O:{}",
         trim_to_db(state.trim),
-        state.trim,
         status(state.muted),
         status(state.mono)
     )
@@ -429,19 +552,44 @@ fn render_status(state: ControlState) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn held_arrow_expires_after_keyboard_repeat_stops() {
+        let started_at = Instant::now();
+        let mut held = HeldArrow::new(Direction::Louder, started_at);
+        assert!(held.is_active(started_at + INITIAL_REPEAT_DELAY));
+        assert!(!held.is_active(started_at + INITIAL_REPEAT_DELAY + Duration::from_millis(1)));
+
+        held.observe_repeat(started_at + Duration::from_millis(300));
+        assert!(held.is_active(started_at + Duration::from_millis(500)));
+        assert!(!held.is_active(started_at + Duration::from_millis(600)));
+    }
+
+    #[test]
+    fn hold_step_accelerates_at_the_requested_time_boundaries() {
+        assert_eq!(HOLD_REPEAT_INTERVAL, Duration::from_millis(250));
+        assert_eq!(hold_step(Duration::from_millis(999)), 1);
+        assert_eq!(hold_step(Duration::from_secs(1)), 2);
+        assert_eq!(hold_step(Duration::from_millis(2_999)), 2);
+        assert_eq!(hold_step(Duration::from_secs(3)), 3);
+        assert_eq!(hold_step(Duration::from_millis(4_999)), 3);
+        assert_eq!(hold_step(Duration::from_secs(5)), 5);
+    }
+
+    #[test]
     fn status_line_is_clipped_before_terminal_autowrap() {
         let state = ControlState {
             trim: 59,
             muted: Some(true),
             mono: Some(true),
         };
+        assert!(!status_text(state).contains("/100"));
+        assert!(!compact_status_text(state).contains("/100"));
         for width in [1, 20, 24, 40, 52, 80] {
             let visible = status_line(state, width);
             assert!(visible.chars().count() < usize::from(width));
             assert!(!visible.contains('\n'));
         }
-        assert!(status_line(state, 40).contains("M:ON O:ON"));
-        assert!(status_line(state, 52).contains("Mute ON | Mono ON"));
+        assert!(status_line(state, 25).contains("M:ON O:ON"));
+        assert!(status_line(state, 40).contains("Mute ON | Mono ON"));
     }
 
     #[test]
