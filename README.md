@@ -40,7 +40,16 @@ mise run control -- unmute
 mise run control -- toggle-mono
 ```
 
-The connection options `--host`, `--port`, and `--serial` can also be set with `MOTU_HOST`, `MOTU_PORT`, and `MOTU_SERIAL`. `MOTU_WS_URL` overrides the full URL. For help, run `mise run control -- --help`.
+Connection settings can be supplied through environment variables:
+
+```sh
+export MOTU_HOST=127.0.0.1
+export MOTU_PORT=1281
+export MOTU_SERIAL=828E0000XX
+mise run control -- up
+```
+
+Replace the fictional serial with your own. `MOTU_HOST`, `MOTU_PORT`, and `MOTU_SERIAL` are used unless overridden by the corresponding CLI options. Alternatively, `MOTU_WS_URL='ws://127.0.0.1:1281/828E0000XX'` overrides the complete URL (including CLI connection options). For help, run `mise run control -- --help`.
 
 The MONITOR control and the `up`/`down` commands have been confirmed working by the user on their 828. Other CueMix parameters have not yet been validated. See the [CueMix 5 communication protocol](docs/en/cuemix-protocol.md).
 

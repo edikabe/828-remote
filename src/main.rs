@@ -107,7 +107,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             "interactive" => mode = Some(Mode::Interactive),
             "--help" | "-h" => {
                 println!(
-                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. ↑/↓: ±1 dB; Shift+↑/↓: ±3 dB; m toggles mute; o toggles monitor mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL, MOTU_WS_URL"
+                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. ↑/↓: ±1 dB; Shift+↑/↓: ±3 dB; m toggles mute; o toggles monitor mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                 );
                 return Ok(());
             }
@@ -288,7 +288,7 @@ where
     let raw_mode = RawMode::enable()?;
     let mut events = EventStream::new();
     let (mut sink, mut stream) = socket.split();
-    println!("↑/↓ : ±1 dB · Maj+↑/↓ : ±3 dB · m : mute · o : mono · q/Échap : quitter");
+    println!("↑/↓ +/-1 dB; Maj+↑/↓ +/-3 dB\nm mute; o mono; q/Esc quitter");
     render_status(state)?;
 
     loop {
@@ -314,6 +314,7 @@ where
                             None => {}
                         }
                     }
+                    Some(Ok(TerminalEvent::Resize(_, _))) => render_status(state)?,
                     Some(Ok(_)) => {}
                     Some(Err(error)) => return Err(Box::new(error)),
                     None => break,
@@ -349,30 +350,100 @@ where
     Ok(())
 }
 async fn unknown_notice(message: &str) -> io::Result<()> {
-    print!("\r\x1b[2K{message}");
-    io::stdout().flush()?;
+    write_terminal_line(message)?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     Ok(())
 }
-fn render_status(state: ControlState) -> io::Result<()> {
+fn status_text(state: ControlState) -> String {
     let status = |value| match value {
         Some(true) => "ON",
         Some(false) => "OFF",
         None => "?",
     };
-    print!(
-        "\r\x1b[2KMONITOR : {} dB (trim {}/100) · Mute: {} · Mono: {}",
+    format!(
+        "MONITOR: {}dB ({}/100) | Mute {} | Mono {}",
         trim_to_db(state.trim),
         state.trim,
         status(state.muted),
         status(state.mono)
-    );
+    )
+}
+fn compact_status_text(state: ControlState) -> String {
+    let status = |value| match value {
+        Some(true) => "ON",
+        Some(false) => "OFF",
+        None => "?",
+    };
+    format!(
+        "MON: {}dB {}/100 | M:{} O:{}",
+        trim_to_db(state.trim),
+        state.trim,
+        status(state.muted),
+        status(state.mono)
+    )
+}
+fn minimal_status_text(state: ControlState) -> String {
+    let status = |value| match value {
+        Some(true) => "ON",
+        Some(false) => "OFF",
+        None => "?",
+    };
+    format!(
+        "MON {}dB M:{} O:{}",
+        trim_to_db(state.trim),
+        status(state.muted),
+        status(state.mono)
+    )
+}
+fn status_line(state: ControlState, width: u16) -> String {
+    let available = usize::from(width.saturating_sub(1));
+    let full = status_text(state);
+    let compact = compact_status_text(state);
+    let minimal = minimal_status_text(state);
+    let text = if full.chars().count() <= available {
+        full
+    } else if compact.chars().count() <= available {
+        compact
+    } else {
+        minimal
+    };
+    fit_terminal_line(&text, width)
+}
+fn fit_terminal_line(text: &str, width: u16) -> String {
+    text.chars()
+        .take(usize::from(width.saturating_sub(1)))
+        .collect()
+}
+fn write_terminal_line(text: &str) -> io::Result<()> {
+    let width = crossterm::terminal::size()?.0;
+    print!("\r\x1b[2K{}", fit_terminal_line(text, width));
+    io::stdout().flush()
+}
+fn render_status(state: ControlState) -> io::Result<()> {
+    let width = crossterm::terminal::size()?.0;
+    print!("\r\x1b[2K{}", status_line(state, width));
     io::stdout().flush()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_line_is_clipped_before_terminal_autowrap() {
+        let state = ControlState {
+            trim: 59,
+            muted: Some(true),
+            mono: Some(true),
+        };
+        for width in [1, 20, 24, 40, 52, 80] {
+            let visible = status_line(state, width);
+            assert!(visible.chars().count() < usize::from(width));
+            assert!(!visible.contains('\n'));
+        }
+        assert!(status_line(state, 40).contains("M:ON O:ON"));
+        assert!(status_line(state, 52).contains("Mute ON | Mono ON"));
+    }
+
     #[test]
     fn key_mapping_produces_shared_commands() {
         assert!(matches!(

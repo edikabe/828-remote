@@ -3,7 +3,7 @@
 ## Open tasks
 
 - [x] Document the local communication protocol with CueMix 5: [protocol notes](cuemix-protocol.md).
-- [x] Allow the host, port, and device serial to be provided at startup.
+- [x] Allow the host, port, and device serial to be configured with CLI options or environment variables.
 - [x] Add an interactive keyboard mode with MONITOR trim display and a 3-trim-unit step using Shift+Arrow.
 - [x] Empirically verify the MONITOR conversion used by the program: trim 0–100 displayed as 0 to −100 dB (user-reported mapping, unofficial).
 - [x] Add `mute` / `unmute` commands and the interactive `m` key for MONITOR mute.

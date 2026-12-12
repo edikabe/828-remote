@@ -3,7 +3,7 @@
 ## Tareas pendientes
 
 - [x] Documentar el protocolo de comunicación local con CueMix 5: [notas del protocolo](cuemix-protocol.md).
-- [x] Permitir indicar al iniciar el host, el puerto y el número de serie del dispositivo.
+- [x] Permitir configurar el host, el puerto y el número de serie mediante opciones CLI o variables de entorno.
 - [x] Añadir un modo interactivo con teclado, visualización del trim MONITOR y un paso amplio de 3 unidades de trim con Mayús+Flecha.
 - [x] Verificar empíricamente en CueMix la conversión MONITOR usada por el programa: trim 0–100 mostrado como 0 a −100 dB (correspondencia comunicada por el usuario, no oficial).
 - [x] Añadir los comandos `mute` / `unmute` y la tecla interactiva `m` para el mute MONITOR.
