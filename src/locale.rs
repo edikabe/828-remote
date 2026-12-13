@@ -51,7 +51,7 @@ impl Locale {
             Err(error) => return Err(error),
         };
         file.write_all(
-            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n",
+            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitor\", \"headphones1\", \"headphones2\"]\n",
         )
     }
     pub fn ensure_config_file() -> io::Result<()> {
@@ -61,6 +61,128 @@ impl Locale {
             .map(PathBuf::from);
         if let Some(path) = Self::config_path(home.as_deref()) {
             Self::ensure_config_at(&path)?;
+        }
+        Ok(())
+    }
+    pub fn enabled_outputs(contents: &str) -> Option<[bool; 3]> {
+        let mut lines = contents.lines();
+        let mut value = lines
+            .find(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, _)| key.trim() == "outputs")
+            })?
+            .split_once('=')?
+            .1
+            .split('#')
+            .next()?
+            .trim()
+            .to_owned();
+        while !value.contains(']') {
+            value.push(' ');
+            value.push_str(lines.next()?.split('#').next()?.trim());
+        }
+        let value = value.trim().strip_prefix('[')?.strip_suffix(']')?;
+        let mut enabled = [false; 3];
+        for item in value.split(',') {
+            match item
+                .trim()
+                .trim_matches(['"', '\''])
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "monitor" => enabled[0] = true,
+                "headphones1" => enabled[1] = true,
+                "headphones2" => enabled[2] = true,
+                _ => {}
+            }
+        }
+        enabled.iter().any(|value| *value).then_some(enabled)
+    }
+    pub fn load_enabled_outputs() -> [bool; 3] {
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        Self::config_path(home.as_deref())
+            .and_then(|path| fs::read_to_string(path).ok())
+            .and_then(|contents| Self::enabled_outputs(&contents))
+            .unwrap_or([true; 3])
+    }
+    pub fn save_enabled_outputs_at(path: &Path, enabled: [bool; 3]) -> io::Result<()> {
+        if !enabled.iter().any(|value| *value) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "at least one output must be enabled",
+            ));
+        }
+        let mut contents = match fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error),
+        };
+        let names = ["monitor", "headphones1", "headphones2"];
+        let list = names
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| enabled[*index])
+            .map(|(_, name)| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let setting = format!("outputs = [{list}]");
+        if let Some(line_index) = contents.lines().position(|line| {
+            line.split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "outputs")
+        }) {
+            let lines = contents.lines().collect::<Vec<_>>();
+            let mut end_index = line_index;
+            let value = lines[line_index]
+                .split_once('=')
+                .map_or("", |(_, value)| value.trim());
+            if value.starts_with('[') && !value.contains(']') {
+                end_index = (line_index + 1..lines.len())
+                    .find(|index| {
+                        lines[*index]
+                            .split('#')
+                            .next()
+                            .is_some_and(|line| line.contains(']'))
+                    })
+                    .unwrap_or(line_index);
+            }
+            contents = lines
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, line)| {
+                    if index == line_index {
+                        Some(setting.as_str())
+                    } else if (line_index..=end_index).contains(&index) {
+                        None
+                    } else {
+                        Some(line)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            contents.push('\n');
+        } else {
+            if !contents.is_empty() && !contents.ends_with('\n') {
+                contents.push('\n');
+            }
+            contents.push_str(&setting);
+            contents.push('\n');
+        }
+        let parent = path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent")
+        })?;
+        fs::create_dir_all(parent)?;
+        fs::write(path, contents)
+    }
+    pub fn save_enabled_outputs(enabled: [bool; 3]) -> io::Result<()> {
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        if let Some(path) = Self::config_path(home.as_deref()) {
+            Self::save_enabled_outputs_at(&path, enabled)?;
         }
         Ok(())
     }
@@ -226,6 +348,15 @@ impl Locale {
                     "PANNEAUX · ↑↓ puis Entrée · Esc",
                     "SALIDAS · ↑↓ y Enter · Esc",
                     "AUSGÄNGE · ↑↓ dann Enter · Esc",
+                ],
+            ),
+            (
+                "PICKER_HELP",
+                [
+                    "OUTPUTS · Space toggle · Enter apply · Esc cancel",
+                    "SORTIES · Espace coche · Entrée valide · Esc annule",
+                    "SALIDAS · Espacio marca · Intro aplica · Esc cancela",
+                    "AUSGÄNGE · Leertaste wählt · Enter speichert · Esc zurück",
                 ],
             ),
             ("VOLUME", ["VOLUME", "VOLUME", "VOLUMEN", "LAUTSTÄRKE"]),
@@ -460,6 +591,34 @@ mod tests {
         assert_eq!(Locale::from_config("language = \"xx\""), None);
         assert_eq!(Locale::from_config("# none"), None);
     }
+    #[test]
+    fn parses_and_persists_enabled_outputs_without_losing_language_setting() {
+        let source = "language = \"de\"\noutputs = [\n  \"monitor\",\n  \"headphones2\",\n]\n";
+        assert_eq!(Locale::enabled_outputs(source), Some([true, false, true]));
+        assert_eq!(
+            Locale::enabled_outputs("outputs = [\n  \"monitor\",\n  \"headphones1\",\n]\n"),
+            Some([true, true, false])
+        );
+        assert_eq!(Locale::enabled_outputs("outputs = []"), None);
+
+        let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir()
+            .join(format!("remote-28-outputs-{}-{id}", std::process::id()))
+            .join(".config")
+            .join("remote-28.toml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, source).unwrap();
+        Locale::save_enabled_outputs_at(&path, [false, true, true]).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            saved,
+            "language = \"de\"\noutputs = [\"headphones1\", \"headphones2\"]\n"
+        );
+        assert_eq!(Locale::enabled_outputs(&saved), Some([false, true, true]));
+        assert!(Locale::save_enabled_outputs_at(&path, [false; 3]).is_err());
+        fs::remove_dir_all(path.ancestors().nth(2).unwrap()).unwrap();
+    }
+
     #[test]
     fn config_location() {
         assert_eq!(

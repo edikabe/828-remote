@@ -258,14 +258,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let mode = mode.unwrap_or(Mode::Interactive);
     let initial_source = match mode {
-        Mode::Interactive => load_last_selected_source(),
+        Mode::Interactive => {
+            let enabled = locale::Locale::load_enabled_outputs();
+            let last = load_last_selected_source();
+            if enabled[source_index(last)] {
+                last
+            } else {
+                first_enabled_source(enabled)
+            }
+        }
         _ => OutputSource::Monitor,
     };
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
     println!("{}", locale.text("CONNECTING").replace("{URL}", &url));
     let (mut socket, _) = connect_async(&url).await?;
     let mut state = ControlState::default();
-    if let Some(source) = required_initial_volume(mode) {
+    if let Some(source) = required_initial_volume(mode, initial_source) {
         println!(
             "{}",
             locale
@@ -439,9 +447,9 @@ fn format_binary_frame(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-fn required_initial_volume(mode: Mode) -> Option<OutputSource> {
+fn required_initial_volume(mode: Mode, initial_source: OutputSource) -> Option<OutputSource> {
     match mode {
-        Mode::Interactive => Some(OutputSource::Monitor),
+        Mode::Interactive => Some(initial_source),
         Mode::Trace(_) => None,
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => Some(source),
         Mode::Command(_) => None,
@@ -647,9 +655,15 @@ where
     let mut hold_ticker = interval(HOLD_TICKER_INTERVAL);
     hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     hold_ticker.tick().await;
-    let mut selected_source = initial_source;
+    let mut enabled_sources = locale::Locale::load_enabled_outputs();
+    let mut selected_source = if enabled_sources[source_index(initial_source)] {
+        initial_source
+    } else {
+        first_enabled_source(enabled_sources)
+    };
     let mut picker_open = false;
     let mut picker_source = selected_source;
+    let mut picker_enabled = enabled_sources;
     let mut held_arrow: Option<HeldArrow> = None;
     let mut notice: Option<(String, Instant)> = None;
     draw_tui(&mut terminal, &state, selected_source, None, None)?;
@@ -706,37 +720,59 @@ where
                                             &state,
                                             selected_source,
                                             notice.as_ref().map(|(message, _)| message.as_str()),
-                                            Some((picker_open, picker_source)),
+                                            Some((picker_open, picker_source, picker_enabled)),
                                         )?;
                                     }
                                 } else if key.kind == KeyEventKind::Press {
                                     held_arrow = None;
                                     if picker_open {
                                         match key.code {
-                                            KeyCode::Esc | KeyCode::Char(' ') => picker_open = false,
+                                            KeyCode::Esc => {
+                                                picker_open = false;
+                                                picker_enabled = enabled_sources;
+                                            }
+                                            KeyCode::Char(' ') => {
+                                                let index = source_index(picker_source);
+                                                if !picker_enabled[index] || picker_enabled.iter().filter(|enabled| **enabled).count() > 1 {
+                                                    picker_enabled[index] = !picker_enabled[index];
+                                                }
+                                            }
                                             KeyCode::Up | KeyCode::Left => picker_source = picker_source.previous(),
                                             KeyCode::Down | KeyCode::Right => picker_source = picker_source.next(),
                                             KeyCode::Enter => {
-                                                selected_source = picker_source;
                                                 picker_open = false;
-                                                notice = save_last_selected_source(selected_source).err().map(|error| (Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()), now + Duration::from_secs(2)));
+                                                if let Err(error) = locale::Locale::save_enabled_outputs(picker_enabled) {
+                                                    notice = Some((Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()), now + Duration::from_secs(2)));
+                                                    picker_enabled = enabled_sources;
+                                                } else {
+                                                    let chosen = if picker_enabled[source_index(picker_source)] {
+                                                        picker_source
+                                                    } else {
+                                                        first_enabled_source(picker_enabled)
+                                                    };
+                                                    selected_source = chosen;
+                                                    enabled_sources = picker_enabled;
+                                                    notice = save_last_selected_source(selected_source).err().map(|error| (Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()), now + Duration::from_secs(2)));
+                                                }
                                             }
                                             _ => {}
                                         }
-                                        draw_tui(&mut terminal, &state, selected_source, notice.as_ref().map(|(message, _)| message.as_str()), Some((picker_open, picker_source)))?;
+                                        draw_tui(&mut terminal, &state, selected_source, notice.as_ref().map(|(message, _)| message.as_str()), Some((picker_open, picker_source, picker_enabled)))?;
                                         continue;
                                     }
                                     if key.code == KeyCode::Char(' ') {
                                         picker_open = true;
                                         picker_source = selected_source;
-                                        draw_tui(&mut terminal, &state, selected_source, None, Some((true, picker_source)))?;
+                                        picker_enabled = enabled_sources;
+                                        draw_tui(&mut terminal, &state, selected_source, None, Some((true, picker_source, picker_enabled)))?;
                                         continue;
                                     }
                                     match decode_key(key.code, key.modifiers, selected_source) {
                                         Some(KeyInput::Quit) => break,
                                         Some(KeyInput::SelectSource(source)) => {
-                                            selected_source = source;
-                                            notice = match save_last_selected_source(source) {
+                                            let forward = source == selected_source.next();
+                                            selected_source = next_enabled_source(selected_source, forward, enabled_sources);
+                                            notice = match save_last_selected_source(selected_source) {
                                                 Ok(()) => None,
                                                 Err(error) => Some((
                                                     Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()),
@@ -748,7 +784,7 @@ where
                                                 &state,
                                                 selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
-                                                Some((picker_open, picker_source)),
+                                                Some((picker_open, picker_source, picker_enabled)),
                                             )?;
                                         }
                                         Some(KeyInput::Command(command)) => {
@@ -763,7 +799,7 @@ where
                                                 &state,
                                                 selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
-                                                Some((picker_open, picker_source)),
+                                                Some((picker_open, picker_source, picker_enabled)),
                                             )?;
                                         }
                                         None => {}
@@ -778,7 +814,7 @@ where
                             &state,
                             selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
-                            Some((picker_open, picker_source)),
+                            Some((picker_open, picker_source, picker_enabled)),
                         )?;
                     }
                     Some(Ok(_)) => {}
@@ -797,7 +833,7 @@ where
                             &state,
                             selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
-                            Some((picker_open, picker_source)),
+                            Some((picker_open, picker_source, picker_enabled)),
                         )?;
                     }
                     Some(Ok(Message::Ping(data))) => sink.send(Message::Pong(data)).await?,
@@ -844,7 +880,7 @@ where
                         &state,
                         selected_source,
                         notice.as_ref().map(|(message, _)| message.as_str()),
-                        Some((picker_open, picker_source)),
+                        Some((picker_open, picker_source, picker_enabled)),
                     )?;
                 }
             }
@@ -853,6 +889,40 @@ where
 
     let _ = sink.close().await;
     Ok(())
+}
+
+fn source_index(source: OutputSource) -> usize {
+    match source {
+        OutputSource::Monitor => 0,
+        OutputSource::Headphones1 => 1,
+        OutputSource::Headphones2 => 2,
+    }
+}
+
+fn first_enabled_source(enabled: [bool; 3]) -> OutputSource {
+    [
+        OutputSource::Monitor,
+        OutputSource::Headphones1,
+        OutputSource::Headphones2,
+    ]
+    .into_iter()
+    .find(|source| enabled[source_index(*source)])
+    .unwrap_or(OutputSource::Monitor)
+}
+
+fn next_enabled_source(current: OutputSource, forward: bool, enabled: [bool; 3]) -> OutputSource {
+    let mut candidate = current;
+    for _ in 0..3 {
+        candidate = if forward {
+            candidate.next()
+        } else {
+            candidate.previous()
+        };
+        if enabled[source_index(candidate)] {
+            return candidate;
+        }
+    }
+    current
 }
 
 fn command_source(command: ControlCommand) -> OutputSource {
@@ -888,14 +958,14 @@ fn draw_tui(
     state: &ControlState,
     source: OutputSource,
     notice: Option<&str>,
-    picker: Option<(bool, OutputSource)>,
+    picker: Option<(bool, OutputSource, [bool; 3])>,
 ) -> Result<(), Box<dyn Error>> {
     let output = state.output(source);
     let db = output.trim.map(trim_to_db);
     terminal.draw(|frame| {
         ui::draw(frame, source, output, db, notice, Locale::current());
-        if let Some((true, highlighted)) = picker {
-            ui::draw_source_picker(frame, highlighted, Locale::current());
+        if let Some((true, highlighted, enabled)) = picker {
+            ui::draw_source_picker(frame, highlighted, enabled, Locale::current());
         }
     })?;
     Ok(())
@@ -906,6 +976,31 @@ mod tests {
     use crate::command::OutputState;
 
     use super::*;
+
+    #[test]
+    fn output_navigation_skips_sources_disabled_in_the_picker() {
+        let enabled = [true, false, true];
+        assert_eq!(
+            next_enabled_source(OutputSource::Monitor, true, enabled),
+            OutputSource::Headphones2
+        );
+        assert_eq!(
+            next_enabled_source(OutputSource::Monitor, false, enabled),
+            OutputSource::Headphones2
+        );
+        assert_eq!(
+            next_enabled_source(OutputSource::Headphones2, true, enabled),
+            OutputSource::Monitor
+        );
+        assert_eq!(
+            first_enabled_source([false, false, true]),
+            OutputSource::Headphones2
+        );
+        assert_eq!(
+            next_enabled_source(OutputSource::Headphones2, true, [false, false, true]),
+            OutputSource::Headphones2
+        );
+    }
 
     #[test]
     fn raw_binary_frames_are_rendered_as_hex_for_trace_mode() {
@@ -967,25 +1062,34 @@ mod tests {
     fn initial_state_waits_only_for_the_mode_required_output_data() {
         let empty = ControlState::default();
         let trace_mode = Mode::Trace(TraceFormat::Raw);
-        assert_eq!(required_initial_volume(trace_mode), None);
+        assert_eq!(
+            required_initial_volume(trace_mode, OutputSource::Monitor),
+            None
+        );
         assert!(!needs_additional_initial_state(trace_mode, &empty));
         assert_eq!(
-            required_initial_volume(Mode::Interactive),
-            Some(OutputSource::Monitor)
+            required_initial_volume(Mode::Interactive, OutputSource::Headphones2),
+            Some(OutputSource::Headphones2)
         );
         assert_eq!(
-            required_initial_volume(Mode::Command(ControlCommand::AdjustVolume {
-                source: OutputSource::Headphones1,
-                direction: Direction::Louder,
-                step: 1,
-            })),
+            required_initial_volume(
+                Mode::Command(ControlCommand::AdjustVolume {
+                    source: OutputSource::Headphones1,
+                    direction: Direction::Louder,
+                    step: 1,
+                }),
+                OutputSource::Monitor
+            ),
             Some(OutputSource::Headphones1)
         );
         assert_eq!(
-            required_initial_volume(Mode::Command(ControlCommand::SetMute {
-                source: OutputSource::Monitor,
-                muted: true,
-            })),
+            required_initial_volume(
+                Mode::Command(ControlCommand::SetMute {
+                    source: OutputSource::Monitor,
+                    muted: true,
+                }),
+                OutputSource::Monitor
+            ),
             None
         );
         assert!(!needs_additional_initial_state(

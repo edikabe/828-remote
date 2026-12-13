@@ -101,11 +101,16 @@ pub fn draw(
     draw_footer(frame, footer, source, notice, locale);
 }
 
-pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource, locale: Locale) {
+pub fn draw_source_picker(
+    frame: &mut Frame<'_>,
+    selected: OutputSource,
+    enabled: [bool; 3],
+    locale: Locale,
+) {
     use ratatui::widgets::Clear;
     let area = frame.area();
-    let width = 32.min(area.width);
-    let height = 7.min(area.height);
+    let width = 48.min(area.width);
+    let height = 9.min(area.height);
     let popup = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
@@ -119,10 +124,12 @@ pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource, locale:
         OutputSource::Headphones2,
     ]
     .into_iter()
-    .map(|source| {
+    .enumerate()
+    .map(|(index, source)| {
         let marker = if source == selected { "▶ " } else { "  " };
+        let checkbox = if enabled[index] { "[x]" } else { "[ ]" };
         Line::from(Span::styled(
-            format!("{marker}{}", source.label()),
+            format!("{marker}{checkbox} {}", source.label()),
             if source == selected {
                 Style::default().fg(CYAN).add_modifier(Modifier::BOLD)
             } else {
@@ -132,7 +139,7 @@ pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource, locale:
     })
     .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(items).block(panel_block(tr(locale, "PANELS"))),
+        Paragraph::new(items).block(panel_block(tr(locale, "PICKER_HELP"))),
         popup,
     );
 }
@@ -765,6 +772,33 @@ mod tests {
                 "unsupported mono command shown for {locale:?}"
             );
         }
+    }
+
+    #[test]
+    fn panel_picker_shows_checkboxes_and_keeps_all_sources_available_for_selection() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_source_picker(
+                    frame,
+                    OutputSource::Headphones2,
+                    [false, true, true],
+                    Locale::Fr,
+                )
+            })
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("[ ] MONITOR"));
+        assert!(text.contains("[x] HEADPHONES #1"));
+        assert!(text.contains("[x] HEADPHONES #2"));
+        assert!(text.contains("Espace"));
     }
 
     #[test]
