@@ -174,7 +174,22 @@ impl Locale {
             io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent")
         })?;
         fs::create_dir_all(parent)?;
-        fs::write(path, contents)
+        let temp_path = path.with_extension(format!("tmp-{}", std::process::id()));
+        let result = (|| {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?;
+            use std::io::Write;
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp_path, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp_path);
+        }
+        result
     }
     pub fn save_enabled_outputs(enabled: [bool; 3]) -> io::Result<()> {
         let home = env::var_os("HOME")

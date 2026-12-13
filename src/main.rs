@@ -242,9 +242,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 };
                 println!(
                     "{}",
-                    help.replace("{HOST}", DEFAULT_HOST)
-                        .replace("{PORT}", &DEFAULT_PORT.to_string())
-                        .replace("{SERIAL}", DEFAULT_SERIAL)
+                    help.replace("{HOST}", &host)
+                        .replace("{PORT}", &port.to_string())
+                        .replace("{SERIAL}", &serial)
                 );
                 return Ok(());
             }

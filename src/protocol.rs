@@ -25,6 +25,7 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolError {
     UnsupportedMono(OutputSource),
+    UnverifiedHeadphoneVolume(OutputSource),
 }
 
 impl std::fmt::Display for ProtocolError {
@@ -32,6 +33,13 @@ impl std::fmt::Display for ProtocolError {
         match self {
             Self::UnsupportedMono(source) => {
                 write!(formatter, "mono non disponible pour {}", source.label())
+            }
+            Self::UnverifiedHeadphoneVolume(source) => {
+                write!(
+                    formatter,
+                    "volume casque non vérifié pour {}",
+                    source.label()
+                )
             }
         }
     }
@@ -49,19 +57,9 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             trim,
         } => Ok(vec![encode_frame(PARAMETER_ID_MONITOR_TRIM, trim)]),
         ControlAction::SetVolume {
-            source: OutputSource::Headphones1,
-            trim,
-        } => Ok(PARAMETER_ID_HEADPHONES_1_TRIM
-            .into_iter()
-            .map(|id| encode_frame(id, trim))
-            .collect()),
-        ControlAction::SetVolume {
-            source: OutputSource::Headphones2,
-            trim,
-        } => Ok(PARAMETER_ID_HEADPHONES_2_TRIM
-            .into_iter()
-            .map(|id| encode_frame(id, trim))
-            .collect()),
+            source: source @ (OutputSource::Headphones1 | OutputSource::Headphones2),
+            ..
+        } => Err(ProtocolError::UnverifiedHeadphoneVolume(source)),
         ControlAction::SetMute {
             source: OutputSource::Monitor,
             muted,
@@ -156,17 +154,15 @@ mod tests {
     }
 
     #[test]
-    fn encodes_both_headphones_one_trim_and_mute_and_rejects_unmapped_mono() {
+    fn rejects_unverified_headphone_volume_but_keeps_mute_and_decode() {
         assert_eq!(
             encode_action(ControlAction::SetVolume {
                 source: OutputSource::Headphones1,
                 trim: 32,
-            })
-            .unwrap(),
-            vec![
-                vec![0x13, 0x88, 0, 0x0f, 0, 1, 32],
-                vec![0x13, 0x88, 0, 0x0b, 0, 1, 32],
-            ]
+            }),
+            Err(ProtocolError::UnverifiedHeadphoneVolume(
+                OutputSource::Headphones1
+            ))
         );
         assert_eq!(
             encode_action(ControlAction::SetMute {
@@ -198,17 +194,15 @@ mod tests {
     }
 
     #[test]
-    fn encodes_and_decodes_headphones_two_candidates_and_trace_confirmed_mute() {
+    fn rejects_unverified_headphone_two_volume_but_keeps_mute_and_decode() {
         assert_eq!(
             encode_action(ControlAction::SetVolume {
                 source: OutputSource::Headphones2,
                 trim: 27,
-            })
-            .unwrap(),
-            vec![
-                vec![0x13, 0x88, 0, 0x0d, 0, 1, 27],
-                vec![0x13, 0x88, 0, 0x09, 0, 1, 27],
-            ]
+            }),
+            Err(ProtocolError::UnverifiedHeadphoneVolume(
+                OutputSource::Headphones2
+            ))
         );
         assert_eq!(
             encode_action(ControlAction::SetMute {
