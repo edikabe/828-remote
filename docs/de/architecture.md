@@ -16,7 +16,7 @@ Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Pol
 
 ### 1. Befehlsschnittstellen
 
-- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompaktes, zentriertes Ratatui-Karussell mit Drehregler und quellenspezifischem MUTE-/MONO-Status für MONITOR und HEADPHONES #1. Zeigt Zustand und Fehler an.
+- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompaktes, zentriertes Ratatui-Karussell mit einer vom Frontdisplay der 828 inspirierten LCD-Anzeige. Die cyanfarbene Teilkreisanzeige in dB ist vom Ausgangsdial des 828-Frontdisplays inspiriert und stellt die Lautstärkeeinstellung dar, keine Audio-Meterdaten. MUTE-/MONO-Status gelten jeweils für MONITOR oder HEADPHONES #1. Zeigt Zustand und Fehler an.
 - **Netzwerk-API (zukünftig):** Nimmt Befehle von der ESP32-Fernbedienung entgegen und gibt relevante Zustände zurück. Sie bietet stabile Fachoperationen statt CueMix-IDs oder Protokollbytes.
 - Schnittstellen rufen die Steuerschicht auf; sie kommunizieren nicht direkt mit dem CueMix-WebSocket.
 

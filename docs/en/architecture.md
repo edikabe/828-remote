@@ -16,7 +16,7 @@ The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, p
 
 ### 1. Command interfaces
 
-- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui carousel with a rotating volume knob and source-specific MUTE/MONO status for MONITOR and HEADPHONES #1. Presents state and errors to the user.
+- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui carousel with an 828 front-panel-inspired LCD display. Its cyan partial-arc dB gauge is inspired by the 828 front-panel output dial and reflects the volume setting, not audio-meter data. MUTE/MONO state is scoped to MONITOR or HEADPHONES #1. Presents state and errors to the user.
 - **Network API (future):** receives commands from the ESP32 remote and returns useful state. It exposes stable domain operations, not CueMix IDs or protocol bytes.
 - Interfaces call the control layer; they do not talk to the CueMix WebSocket directly.
 

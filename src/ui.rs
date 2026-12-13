@@ -9,7 +9,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Paragraph,
-        canvas::{Canvas, Circle, Line as CanvasLine},
+        canvas::{Canvas, Line as CanvasLine},
     },
 };
 
@@ -22,6 +22,8 @@ const AMBER: Color = Color::Rgb(255, 190, 80);
 const RED: Color = Color::Rgb(255, 105, 115);
 const TEXT: Color = Color::Rgb(225, 235, 245);
 const MUTED_TEXT: Color = Color::Rgb(137, 155, 175);
+const DISPLAY_BG: Color = Color::Rgb(5, 8, 11);
+const DISPLAY_BORDER: Color = Color::Rgb(103, 108, 116);
 
 #[derive(Clone, Copy)]
 enum SwitchKind {
@@ -129,7 +131,7 @@ fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state
         SwitchKind::Mute,
         switch_value(state.muted, false),
     );
-    draw_knob(frame, center, state.trim);
+    draw_front_display(frame, center, source, state.trim);
     draw_switch(
         frame,
         mono,
@@ -140,16 +142,16 @@ fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state
 
 fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state: &OutputState) {
     let switches_height = area.height.min(3);
-    let knob_height = area.height.saturating_sub(switches_height).min(12);
-    let [knob, switches] = Layout::default()
+    let display_height = area.height.saturating_sub(switches_height).min(12);
+    let [display, switches] = Layout::default()
         .direction(LayoutDirection::Vertical)
         .constraints([
-            Constraint::Length(knob_height),
+            Constraint::Length(display_height),
             Constraint::Length(switches_height),
         ])
         .areas(area);
 
-    draw_knob(frame, knob, state.trim);
+    draw_front_display(frame, display, source, state.trim);
     let [mute, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -180,49 +182,146 @@ fn switch_value(value: Option<bool>, unavailable: bool) -> SwitchValue {
     }
 }
 
-fn draw_knob(frame: &mut Frame<'_>, area: Rect, trim: Option<u8>) {
-    let inner_width = f64::from(area.width.saturating_sub(2).max(1));
-    let inner_height = f64::from(area.height.saturating_sub(2).max(1));
-    // Braille cells are twice as wide as they are tall in dot coordinates.
-    let x_half = (inner_width / (2.0 * inner_height)).max(0.8);
-    let ring = Circle {
-        x: 0.0,
-        y: 0.0,
-        radius: 0.70,
-        color: BORDER,
+fn draw_front_display(frame: &mut Frame<'_>, area: Rect, source: OutputSource, trim: Option<u8>) {
+    let block = display_block();
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width < 12 || inner.height < 3 {
+        return;
+    }
+
+    let [tabs, display_content] = Layout::default()
+        .direction(LayoutDirection::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(1)])
+        .areas(inner);
+    let tab_areas = draw_display_tabs(frame, tabs, source);
+    let selected_tab = match source {
+        OutputSource::Headphones1 => 0,
+        OutputSource::Monitor => 3,
     };
-    let hub = Circle {
-        x: 0.0,
-        y: 0.0,
-        radius: 0.09,
-        color: TEXT,
-    };
-    let needle = trim.map(|trim| {
-        let loudness = 1.0 - f64::from(trim) / 100.0;
-        let angle = (-0.75 + 1.5 * loudness) * PI;
-        CanvasLine::new(0.0, 0.0, 0.52 * angle.cos(), 0.52 * angle.sin(), CYAN)
-    });
-    let title = if trim.is_some() {
-        "VOLUME • ↑ plus fort / ↓ moins fort"
+    let gauge = if inner.width >= 48 {
+        let tab = tab_areas[selected_tab];
+        Rect::new(tab.x, display_content.y, tab.width, display_content.height)
     } else {
-        "VOLUME • en attente de CueMix"
+        display_content
     };
 
+    let drawable_width = f64::from(gauge.width.max(1));
+    let drawable_height = f64::from(gauge.height.max(1));
+    let x_half = (drawable_width / (2.0 * drawable_height)).max(0.8);
+    let progress = volume_arc_progress(trim);
     frame.render_widget(
         Canvas::default()
-            .block(panel_block(title))
             .marker(Marker::Braille)
+            .background_color(DISPLAY_BG)
             .x_bounds([-x_half, x_half])
             .y_bounds([-1.0, 1.0])
             .paint(|context| {
-                context.draw(&ring);
-                if let Some(needle) = &needle {
-                    context.draw(needle);
+                const SEGMENTS: usize = 64;
+                const START: f64 = 220.0 * PI / 180.0;
+                const SWEEP: f64 = 260.0 * PI / 180.0;
+                for radius in [0.72, 0.76, 0.80] {
+                    for segment in 0..SEGMENTS {
+                        let from = START - SWEEP * segment as f64 / SEGMENTS as f64;
+                        let to = START - SWEEP * (segment + 1) as f64 / SEGMENTS as f64;
+                        let fraction = (segment as f64 + 0.5) / SEGMENTS as f64;
+                        let color = if progress.is_some_and(|value| fraction <= value) {
+                            CYAN
+                        } else {
+                            BORDER
+                        };
+                        context.draw(&CanvasLine::new(
+                            radius * from.cos(),
+                            radius * from.sin(),
+                            radius * to.cos(),
+                            radius * to.sin(),
+                            color,
+                        ));
+                    }
                 }
-                context.draw(&hub);
             }),
-        area,
+        gauge,
     );
+
+    let db = trim.map(|value| -(i16::from(value)));
+    let db_label = db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"));
+    let value_width = u16::try_from(db_label.chars().count() + 2)
+        .unwrap_or(gauge.width)
+        .min(gauge.width);
+    let center_y = gauge.y + gauge.height / 2;
+    let value_area = Rect::new(
+        gauge.x + gauge.width.saturating_sub(value_width) / 2,
+        center_y,
+        value_width,
+        1,
+    );
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            db_label,
+            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+        ))
+        .alignment(Alignment::Center)
+        .style(Style::default().bg(DISPLAY_BG)),
+        value_area,
+    );
+    let channel_y = (center_y + 1).min(gauge.y + gauge.height.saturating_sub(1));
+    let channel_area = Rect::new(gauge.x, channel_y, gauge.width, 1);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            display_channel_label(source),
+            Style::default().fg(MUTED_TEXT),
+        ))
+        .alignment(Alignment::Center)
+        .style(Style::default().bg(DISPLAY_BG)),
+        channel_area,
+    );
+}
+
+fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
+    trim.map(|value| 1.0 - f64::from(value) / 100.0)
+}
+
+fn draw_display_tabs(frame: &mut Frame<'_>, area: Rect, source: OutputSource) -> [Rect; 4] {
+    let selected = match source {
+        OutputSource::Monitor => 3,
+        OutputSource::Headphones1 => 0,
+    };
+    let tabs: [Rect; 4] = Layout::default()
+        .direction(LayoutDirection::Horizontal)
+        .constraints([
+            Constraint::Percentage(25),
+            Constraint::Percentage(25),
+            Constraint::Percentage(25),
+            Constraint::Percentage(25),
+        ])
+        .areas(area);
+    for (index, (tab_area, label)) in tabs
+        .iter()
+        .zip(["PHONES", "IN", "OUT", "MONITOR"])
+        .enumerate()
+    {
+        let active = index == selected;
+        frame.render_widget(
+            Paragraph::new(label).alignment(Alignment::Center).style(
+                Style::default()
+                    .fg(if active { TEXT } else { MUTED_TEXT })
+                    .bg(if active {
+                        Color::Rgb(58, 65, 73)
+                    } else {
+                        DISPLAY_BG
+                    }),
+            ),
+            *tab_area,
+        );
+    }
+    tabs
+}
+
+fn display_channel_label(source: OutputSource) -> &'static str {
+    match source {
+        OutputSource::Monitor => "1-2",
+        OutputSource::Headphones1 => "1",
+    }
 }
 
 fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: SwitchValue) {
@@ -365,6 +464,16 @@ fn switch_label(state: Option<bool>) -> &'static str {
     }
 }
 
+fn display_block() -> Block<'static> {
+    Block::default()
+        .title("828 DISPLAY")
+        .title_alignment(Alignment::Center)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(DISPLAY_BORDER))
+        .style(Style::default().bg(DISPLAY_BG))
+}
+
 fn panel_block(title: &'static str) -> Block<'static> {
     Block::default()
         .title(title)
@@ -381,7 +490,12 @@ mod tests {
 
     use super::*;
 
-    fn rendered_text(width: u16, height: u16, source: OutputSource, state: OutputState) -> String {
+    fn rendered_buffer(
+        width: u16,
+        height: u16,
+        source: OutputSource,
+        state: OutputState,
+    ) -> ratatui::buffer::Buffer {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
         terminal
@@ -395,9 +509,11 @@ mod tests {
                 )
             })
             .expect("test frame should render");
-        terminal
-            .backend()
-            .buffer()
+        terminal.backend().buffer().clone()
+    }
+
+    fn rendered_text(width: u16, height: u16, source: OutputSource, state: OutputState) -> String {
+        rendered_buffer(width, height, source, state)
             .content()
             .iter()
             .map(|cell| cell.symbol())
@@ -463,7 +579,7 @@ mod tests {
                 .expect("expected text should be visible")
         };
         assert_eq!(row_with("828 REMOTE"), 6);
-        assert_eq!(row_with("plus fort"), 9);
+        assert_eq!(row_with("828 DISPLAY"), 9);
         assert_eq!(row_with("COMMANDES"), 21);
     }
 
@@ -479,10 +595,55 @@ mod tests {
         assert!(text.contains("MUTE"));
         assert!(text.contains("ON"));
         assert!(text.contains("STÉRÉO"));
-        assert!(
-            text.chars()
-                .any(|symbol| ('\u{2800}'..='\u{28ff}').contains(&symbol))
-        );
+        assert!(text.contains("828 DISPLAY"));
+        assert!(text.contains("PHONES"));
+        assert!(text.contains("MONITOR"));
+        assert!(text.contains("1-2"));
+    }
+
+    #[test]
+    fn front_panel_display_uses_the_cyan_arc_db_gauge() {
+        let state = |trim| OutputState {
+            trim: Some(trim),
+            muted: Some(false),
+            mono: None,
+        };
+        let loud = rendered_text(100, 30, OutputSource::Monitor, state(0));
+        let quiet = rendered_text(100, 30, OutputSource::Headphones1, state(100));
+        let unknown = rendered_text(100, 30, OutputSource::Monitor, OutputState::default());
+
+        for label in [
+            "828 DISPLAY",
+            "PHONES",
+            "IN",
+            "OUT",
+            "MONITOR",
+            "0 dB",
+            "1-2",
+        ] {
+            assert!(
+                loud.contains(label),
+                "missing front-display element: {label}"
+            );
+        }
+        assert!(quiet.contains("-100 dB"));
+        assert!(unknown.contains("— dB"));
+        assert_eq!(volume_arc_progress(Some(0)), Some(1.0));
+        assert_eq!(volume_arc_progress(Some(100)), Some(0.0));
+        assert_eq!(volume_arc_progress(None), None);
+        assert!(quiet.contains("N/A"));
+        assert!(quiet.contains("1"));
+        let cyan = Color::Rgb(73, 220, 228);
+        let full_arc = rendered_buffer(100, 30, OutputSource::Monitor, state(0));
+        let empty_arc = rendered_buffer(100, 30, OutputSource::Monitor, state(100));
+        let cyan_cells = |buffer: &ratatui::buffer::Buffer| {
+            buffer
+                .content()
+                .iter()
+                .filter(|cell| cell.fg == cyan)
+                .count()
+        };
+        assert!(cyan_cells(&full_arc) > cyan_cells(&empty_arc));
     }
 
     #[test]
@@ -506,7 +667,8 @@ mod tests {
     fn unknown_headphones_trim_shows_pending_state() {
         let text = rendered_text(56, 20, OutputSource::Headphones1, OutputState::default());
         assert!(text.contains("— dB"));
-        assert!(text.contains("en attente de CueMix"));
+        assert!(text.contains("PHONES"));
+        assert!(text.contains("1"));
         assert!(text.contains("MUTE"));
         assert!(text.contains("?"));
     }

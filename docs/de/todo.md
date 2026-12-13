@@ -5,7 +5,7 @@
 - [x] Das lokale Kommunikationsprotokoll mit CueMix 5 dokumentieren: [Protokollnotizen](cuemix-protocol.md).
 - [x] Host, Port und Geräteseriennummer über CLI-Optionen oder Umgebungsvariablen konfigurierbar machen.
 - [x] Interaktiven Tastaturmodus mit MONITOR-Pegelanzeige und großem Schritt von 3 dB über Umschalt+Pfeil hinzufügen.
-- [x] Die einzeilige Anzeige durch ein kompaktes, zentriertes Ratatui-Karussell für MONITOR und HEADPHONES #1 ersetzen, mit Drehregler und quellenspezifischem MUTE-/MONO-Status.
+- [x] Die einzeilige Anzeige durch ein kompaktes, zentriertes Ratatui-Karussell für MONITOR und HEADPHONES #1 ersetzen, mit einer vom 828-Frontdisplay inspirierten LCD-Anzeige und einer cyanfarbenen Teilkreisanzeige in dB für die Lautstärkeeinstellung (kein Audio-Meter) sowie quellenspezifischem MUTE-/MONO-Status.
 - [x] Die vom Programm verwendete MONITOR-Umrechnung empirisch in CueMix prüfen: Trim 0–100 wird als 0 bis −100 dB angezeigt (vom Benutzer berichtete, inoffizielle Zuordnung).
 - [x] `mute`- / `unmute`-Befehle und interaktive Taste `m` für MONITOR-Mute hinzufügen.
 - [ ] Polarität, Anfangszustand und tatsächliche Wirkung der Mute-ID `139b0000` auf der 828 prüfen.

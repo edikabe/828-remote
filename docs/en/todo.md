@@ -5,7 +5,7 @@
 - [x] Document the local communication protocol with CueMix 5: [protocol notes](cuemix-protocol.md).
 - [x] Allow the host, port, and device serial to be configured with CLI options or environment variables.
 - [x] Add an interactive keyboard mode with MONITOR level display and a 3 dB step using Shift+Arrow.
-- [x] Replace the one-line status with a compact, centered Ratatui output carousel for MONITOR and HEADPHONES #1, with a rotating volume knob and per-output MUTE/MONO state.
+- [x] Replace the one-line status with a compact, centered Ratatui output carousel for MONITOR and HEADPHONES #1, with an 828 front-panel-inspired LCD display and cyan partial-arc dB gauge for the volume setting (not an audio meter), plus per-output MUTE/MONO state.
 - [x] Empirically verify the MONITOR conversion used by the program: trim 0–100 displayed as 0 to −100 dB (user-reported mapping, unofficial).
 - [x] Add `mute` / `unmute` commands and the interactive `m` key for MONITOR mute.
 - [ ] Verify the polarity, initial state, and actual effect of Mute ID `139b0000` on the 828.

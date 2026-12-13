@@ -16,7 +16,7 @@ L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son e
 
 ### 1. Interfaces de commande
 
-- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et carrousel Ratatui compact et centré avec cadran rotatif et états MUTE/MONO propres aux sorties MONITOR et HEADPHONES #1. Présente les états et les erreurs à l’utilisateur.
+- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et carrousel Ratatui compact et centré avec un écran LCD inspiré de l’afficheur frontal de la 828. Son cadran dB à arc cyan s’inspire du cadran de sortie de la face avant de la 828 et représente le réglage de volume, pas les données d’un vumètre. L’état MUTE/MONO dépend de la sortie MONITOR ou HEADPHONES #1 sélectionnée. Présente les états et les erreurs à l’utilisateur.
 - **API réseau (future)** : reçoit des commandes de la télécommande ESP32 et retourne l’état utile. Elle expose des opérations métier stables, pas des identifiants CueMix ni des octets de protocole.
 - Les interfaces appellent la couche de contrôle ; elles ne parlent pas directement au WebSocket CueMix.
 
