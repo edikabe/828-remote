@@ -93,6 +93,7 @@ Construire une télécommande physique comprenant notamment :
 ## Documentation
 
 - [Architecture et responsabilités des composants](architecture.md)
+- [Prototype de serveur d’API réseau](api-server-prototype.md)
 - [Protocole de communication avec CueMix 5](cuemix-protocol.md)
 - [Notes sur le protocole réseau](network-protocol.md)
 - [Issues du projet](https://github.com/edikabe/828-remote/issues)
