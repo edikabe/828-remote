@@ -572,9 +572,11 @@ where
     hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     hold_ticker.tick().await;
     let mut selected_source = initial_source;
+    let mut picker_open = false;
+    let mut picker_source = selected_source;
     let mut held_arrow: Option<HeldArrow> = None;
     let mut notice: Option<(String, Instant)> = None;
-    draw_tui(&mut terminal, &state, selected_source, None)?;
+    draw_tui(&mut terminal, &state, selected_source, None, None)?;
 
     loop {
         tokio::select! {
@@ -591,7 +593,7 @@ where
                             }
                             KeyEventKind::Press | KeyEventKind::Repeat => {
                                 let plain_arrow = arrow_direction(key.code)
-                                    .filter(|_| key.modifiers == KeyModifiers::NONE);
+                                    .filter(|_| key.modifiers == KeyModifiers::NONE && !picker_open);
                                 if let Some(direction) = plain_arrow {
                                     let is_repeat = held_arrow.is_some_and(|held| {
                                         held.source == selected_source
@@ -628,10 +630,32 @@ where
                                             &state,
                                             selected_source,
                                             notice.as_ref().map(|(message, _)| message.as_str()),
+                                            Some((picker_open, picker_source)),
                                         )?;
                                     }
                                 } else if key.kind == KeyEventKind::Press {
                                     held_arrow = None;
+                                    if picker_open {
+                                        match key.code {
+                                            KeyCode::Esc | KeyCode::Char(' ') => picker_open = false,
+                                            KeyCode::Up | KeyCode::Left => picker_source = picker_source.previous(),
+                                            KeyCode::Down | KeyCode::Right => picker_source = picker_source.next(),
+                                            KeyCode::Enter => {
+                                                selected_source = picker_source;
+                                                picker_open = false;
+                                                notice = save_last_selected_source(selected_source).err().map(|error| (format!("impossible d’enregistrer le panneau : {error}"), now + Duration::from_secs(2)));
+                                            }
+                                            _ => {}
+                                        }
+                                        draw_tui(&mut terminal, &state, selected_source, notice.as_ref().map(|(message, _)| message.as_str()), Some((picker_open, picker_source)))?;
+                                        continue;
+                                    }
+                                    if key.code == KeyCode::Char(' ') {
+                                        picker_open = true;
+                                        picker_source = selected_source;
+                                        draw_tui(&mut terminal, &state, selected_source, None, Some((true, picker_source)))?;
+                                        continue;
+                                    }
                                     match decode_key(key.code, key.modifiers, selected_source) {
                                         Some(KeyInput::Quit) => break,
                                         Some(KeyInput::SelectSource(source)) => {
@@ -648,6 +672,7 @@ where
                                                 &state,
                                                 selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
+                                                Some((picker_open, picker_source)),
                                             )?;
                                         }
                                         Some(KeyInput::Command(command)) => {
@@ -662,6 +687,7 @@ where
                                                 &state,
                                                 selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
+                                                Some((picker_open, picker_source)),
                                             )?;
                                         }
                                         None => {}
@@ -676,6 +702,7 @@ where
                             &state,
                             selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
+                            Some((picker_open, picker_source)),
                         )?;
                     }
                     Some(Ok(_)) => {}
@@ -694,6 +721,7 @@ where
                             &state,
                             selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
+                            Some((picker_open, picker_source)),
                         )?;
                     }
                     Some(Ok(Message::Ping(data))) => sink.send(Message::Pong(data)).await?,
@@ -740,6 +768,7 @@ where
                         &state,
                         selected_source,
                         notice.as_ref().map(|(message, _)| message.as_str()),
+                        Some((picker_open, picker_source)),
                     )?;
                 }
             }
@@ -784,10 +813,16 @@ fn draw_tui(
     state: &ControlState,
     source: OutputSource,
     notice: Option<&str>,
+    picker: Option<(bool, OutputSource)>,
 ) -> Result<(), Box<dyn Error>> {
     let output = state.output(source);
     let db = output.trim.map(trim_to_db);
-    terminal.draw(|frame| ui::draw(frame, source, output, db, notice))?;
+    terminal.draw(|frame| {
+        ui::draw(frame, source, output, db, notice);
+        if let Some((true, highlighted)) = picker {
+            ui::draw_source_picker(frame, highlighted);
+        }
+    })?;
     Ok(())
 }
 

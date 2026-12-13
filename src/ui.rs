@@ -93,6 +93,42 @@ pub fn draw(
     draw_footer(frame, footer, source, notice);
 }
 
+pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource) {
+    use ratatui::widgets::Clear;
+    let area = frame.area();
+    let width = 32.min(area.width);
+    let height = 7.min(area.height);
+    let popup = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, popup);
+    let items = [
+        OutputSource::Monitor,
+        OutputSource::Headphones1,
+        OutputSource::Headphones2,
+    ]
+    .into_iter()
+    .map(|source| {
+        let marker = if source == selected { "▶ " } else { "  " };
+        Line::from(Span::styled(
+            format!("{marker}{}", source.label()),
+            if source == selected {
+                Style::default().fg(CYAN).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(TEXT)
+            },
+        ))
+    })
+    .collect::<Vec<_>>();
+    frame.render_widget(
+        Paragraph::new(items).block(panel_block("PANNEAUX · ↑↓ puis Entrée · Esc")),
+        popup,
+    );
+}
+
 fn format_db_label(source: OutputSource, db: Option<i16>) -> String {
     db.map_or_else(
         || "— dB".to_owned(),
