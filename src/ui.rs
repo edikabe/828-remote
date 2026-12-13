@@ -515,65 +515,61 @@ fn draw_switch(
     );
 }
 
+fn available_controls(source: OutputSource, locale: Locale) -> Vec<&'static str> {
+    let mut controls = Vec::new();
+    if source.has_mute_mapping() {
+        controls.push(match locale {
+            Locale::Fr => "m muet",
+            Locale::Es => "m silencio",
+            Locale::De => "m stumm",
+            Locale::En => "m mute",
+        });
+    }
+    if source.supports_mono() {
+        controls.push("o mono");
+    }
+    controls
+}
+
 fn command_legend(width: u16, source: OutputSource, locale: Locale) -> Vec<Line<'static>> {
-    let mute = match (locale, source.has_mute_mapping()) {
-        (Locale::Fr, true) => "m muet",
-        (Locale::Fr, false) => "m N/D",
-        (Locale::Es, true) => "m silencio",
-        (Locale::Es, false) => "m N/D",
-        (Locale::De, true) => "m stumm",
-        (Locale::De, false) => "m N/V",
-        (_, true) => "m mute",
-        (_, false) => "m N/A",
+    let controls = available_controls(source, locale).join("  ");
+    let (output, volume, shifted, quit) = match locale {
+        Locale::Fr => ("panneau", "volume", "Maj", "quitter"),
+        Locale::Es => ("panel", "volumen", "Mayús", "salir"),
+        Locale::De => ("Ausgang", "Lautstärke", "Umschalt", "beenden"),
+        Locale::En => ("output", "volume", "Shift", "quit"),
     };
-    let mono = match (locale, source.supports_mono()) {
-        (_, true) => "o mono",
-        (Locale::Fr, false) => "o N/D",
-        (Locale::Es, false) => "o N/D",
-        (Locale::De, false) => "o N/V",
-        (_, false) => "o N/A",
-    };
-    let full = match locale {
-        Locale::Fr => format!("←/→ panneau ↑/↓ volume Maj±3 dB {mute} {mono} q fin"),
-        Locale::Es => {
-            format!("←/→ panel   ↑/↓ volumen   Mayús+↑/↓ ±3 dB   {mute}   {mono}   q salir")
-        }
-        Locale::De => format!(
-            "←/→ Ausgang   ↑/↓ Lautstärke   Umschalt+↑/↓ ±3 dB   {mute}   {mono}   q beenden"
-        ),
-        Locale::En => {
-            format!("←/→ output   ↑/↓ volume   Shift+↑/↓ ±3 dB   {mute}   {mono}   q quit")
-        }
-    };
+    let full = format!("←/→ {output}   ↑/↓ {volume}   {shifted}+↑/↓ ±3 dB   {controls}   q {quit}");
     let compact = match locale {
-        Locale::Fr => format!("←→ panneau ↑↓ vol Maj±3 {mute} {mono} q fin"),
-        Locale::Es => format!("←→ panel ↑↓ vol Mayús±3 {mute} {mono} q fin"),
-        Locale::De => format!("←→ Ausgang ↑↓ Lautst. Umschalt±3 {mute} {mono} q Ende"),
-        Locale::En => format!("←→ output ↑↓ vol Shift±3 {mute} {mono} q quit"),
+        Locale::Fr => format!("←→ panneau ↑↓vol Maj±3 {controls} q fin"),
+        Locale::Es => format!("←→ panel ↑↓vol Mayús±3 {controls} q salir"),
+        Locale::De => format!("←→Ausg. ↑↓Lautst. Umsch.±3 {controls} q Ende"),
+        Locale::En => format!("←→output ↑↓vol Shift±3 {controls} q quit"),
     };
     if width >= 86 {
         vec![Line::from(full)]
     } else if width >= 56 {
         vec![Line::from(compact)]
     } else if width >= 43 {
-        let short = match locale {
-            Locale::Fr => format!("←→ panneau ↑↓vol {mute} {mono} q"),
-            Locale::Es => format!("←→ panel ↑↓vol {mute} {mono} q"),
-            Locale::De => format!("←→ Ausgang ↑↓vol {mute} {mono} q"),
-            Locale::En => format!("←→ output ↑↓vol {mute} {mono} q"),
+        let compact_output = match locale {
+            Locale::Fr => "panneau",
+            Locale::Es => "panel",
+            Locale::De => "Ausgang",
+            Locale::En => "output",
         };
+        let short = format!("←→ {compact_output} ↑↓ {controls} q");
         vec![Line::from(short)]
     } else {
-        let (output, volume, quit) = match locale {
-            Locale::Fr => ("←/→ panneau", "↑/↓ volume", "q quitter"),
-            Locale::Es => ("←/→ panel", "↑/↓ volumen", "q salir"),
-            Locale::De => ("←/→ Ausgang", "↑/↓ Lautstärke", "q beenden"),
-            Locale::En => ("←/→ output", "↑/↓ volume", "q quit"),
+        let (output_label, volume_label) = match locale {
+            Locale::Fr => ("←/→ panneau", "↑/↓ volume"),
+            Locale::Es => ("←/→ panel", "↑/↓ volumen"),
+            Locale::De => ("←/→ Ausgang", "↑/↓ Lautstärke"),
+            Locale::En => ("←/→ output", "↑/↓ volume"),
         };
         vec![
-            Line::from(output),
-            Line::from(volume),
-            Line::from(format!("{mute}  {mono}  {quit}")),
+            Line::from(output_label),
+            Line::from(volume_label),
+            Line::from(format!("{controls}  q {quit}")),
         ]
     }
 }
@@ -626,7 +622,7 @@ fn draw_too_small(
         )),
         None => Line::from(Span::styled(
             format!(
-                "{} ↑↓ {} {} {} q",
+                "{} ↑↓ {} {} q",
                 match locale {
                     Locale::Fr => "←→ panneau",
                     Locale::Es => "←→ panel",
@@ -639,21 +635,7 @@ fn draw_too_small(
                     Locale::De => "Lautst.",
                     Locale::En => "vol",
                 },
-                if source.has_mute_mapping() {
-                    match locale {
-                        Locale::Fr => "m muet",
-                        Locale::Es => "m silencio",
-                        Locale::De => "m stumm",
-                        Locale::En => "m mute",
-                    }
-                } else {
-                    tr(locale, "N/D")
-                },
-                if source.supports_mono() {
-                    "o mono"
-                } else {
-                    tr(locale, "N/D")
-                },
+                available_controls(source, locale).join(" "),
             ),
             Style::default().fg(MUTED_TEXT),
         )),
@@ -778,6 +760,10 @@ mod tests {
             );
             assert!(text.contains("HEADPHONES #1"));
             assert!(text.contains("MONITOR"));
+            assert!(
+                !text.to_lowercase().contains("o mono"),
+                "unsupported mono command shown for {locale:?}"
+            );
         }
     }
 
@@ -815,17 +801,17 @@ mod tests {
     #[test]
     fn medium_width_layout_shows_the_complete_command_legend() {
         let text = rendered_text(65, 24, OutputSource::Monitor, OutputState::default());
-        for control in ["←→ panneau", "↑↓ vol", "Maj±3", "m muet", "o mono", "q fin"] {
+        for control in ["←→ panneau", "↑↓vol", "Maj±3", "m muet", "o mono", "q fin"] {
             assert!(text.contains(control), "missing legend item: {control}");
         }
         let headphones_text =
             rendered_text(65, 24, OutputSource::Headphones1, OutputState::default());
         assert!(headphones_text.contains("m muet"));
-        assert!(headphones_text.contains("o N/D"));
+        assert!(!headphones_text.contains("o N/D"));
         let headphones2_text =
             rendered_text(65, 24, OutputSource::Headphones2, OutputState::default());
         assert!(headphones2_text.contains("m muet"));
-        assert!(headphones2_text.contains("o N/D"));
+        assert!(!headphones2_text.contains("o N/D"));
     }
 
     #[test]
