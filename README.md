@@ -1,6 +1,6 @@
 # 828-remote — network remote for the MOTU 828
 
-**Languages:** English · [Français](README.fr.md) · [Español](README.es.md) · [Deutsch](README.de.md)
+**Languages:** English · [Français](docs/fr/README.md) · [Español](docs/es/README.md) · [Deutsch](docs/de/README.md)
 
 <p align="center">
   <img src="https://cdn-data.motu.com/django_prod/filer_public/47/c7/47c7aa30-d21f-4d4f-954f-8c663ecf3644/828-hero-on-black-bkgnd2.jpg" width="800" alt="MOTU 828 audio interface">
@@ -104,6 +104,6 @@ Build a physical remote with components such as:
 - [Architecture and component responsibilities](docs/en/architecture.md)
 - [CueMix 5 communication protocol](docs/en/cuemix-protocol.md)
 - [Network protocol notes](docs/en/network-protocol.md)
-- [Project task list](docs/en/todo.md)
+- [Project issues](https://github.com/edikabe/828-remote/issues)
 
 Project specifications and decisions will be recorded in Markdown files as the project evolves.
