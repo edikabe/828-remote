@@ -58,6 +58,13 @@ pub fn draw(
 
     let wide = area.width >= 78 && area.height >= 18;
     let multiline_legend = notice.is_none() && area.width < 43;
+    let footer_height = if notice.is_some() || area.width >= 100 {
+        3
+    } else if area.width < 43 {
+        6
+    } else {
+        5
+    };
     let max_height = if wide {
         18
     } else if multiline_legend {
@@ -79,7 +86,7 @@ pub fn draw(
         .constraints([
             Constraint::Length(3),
             Constraint::Min(1),
-            Constraint::Length(if multiline_legend { 5 } else { 3 }),
+            Constraint::Length(footer_height),
         ])
         .areas(app_area);
 
@@ -744,75 +751,63 @@ fn available_controls(source: OutputSource, locale: Locale) -> Vec<&'static str>
     let mut controls = Vec::new();
     if source.has_mute_mapping() {
         controls.push(match locale {
-            Locale::Fr => "m muet",
-            Locale::Es => "m silencio",
-            Locale::De => "m stumm",
-            Locale::En => "m mute",
+            Locale::Fr => "M Muet",
+            Locale::Es => "M Silencio",
+            Locale::De => "M Stumm",
+            Locale::En => "M Mute",
         });
     }
     if source.supports_mono() {
-        controls.push("o mono");
+        controls.push("O Mono");
     }
     controls.push(match locale {
-        Locale::Fr => "t thème",
-        Locale::Es => "t temas",
-        Locale::De => "t Themen",
-        Locale::En => "t themes",
+        Locale::Fr => "T Thèmes",
+        Locale::Es => "T Temas",
+        Locale::De => "T Themen",
+        Locale::En => "T Themes",
     });
     controls
 }
 
 fn command_legend(width: u16, source: OutputSource, locale: Locale) -> Vec<Line<'static>> {
-    let controls = available_controls(source, locale).join("  ");
     let (output, volume, shifted, quit) = match locale {
-        Locale::Fr => ("panneau", "volume", "Maj", "quitter"),
-        Locale::Es => ("panel", "volumen", "Mayús", "salir"),
-        Locale::De => ("Ausgang", "Lautstärke", "Umschalt", "beenden"),
-        Locale::En => ("output", "volume", "Shift", "quit"),
+        Locale::Fr => ("Sortie", "Volume", "Maj", "Quitter"),
+        Locale::Es => ("Salida", "Volumen", "Mayús", "Salir"),
+        Locale::De => ("Ausgang", "Lautstärke", "Umschalt", "Beenden"),
+        Locale::En => ("Output", "Volume", "Shift", "Quit"),
     };
-    let full = format!("←/→ {output}   ↑/↓ {volume}   {shifted}+↑/↓ ±3 dB   {controls}   q {quit}");
-    let compact_quit = if width >= 65 {
-        match locale {
-            Locale::Fr => "q fin",
-            Locale::Es => "q salir",
-            Locale::De => "q Ende",
-            Locale::En => "q quit",
+    let mut items = vec![
+        format!("←/→ {output}"),
+        format!("↑/↓ {volume}"),
+        format!("{shifted}+↑/↓ ±3 dB"),
+    ];
+    items.extend(
+        available_controls(source, locale)
+            .into_iter()
+            .map(str::to_owned),
+    );
+    items.push(format!("Q {quit}"));
+
+    let max_width = usize::from(width.saturating_sub(2));
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for item in items {
+        let addition = if line.is_empty() {
+            item.clone()
+        } else {
+            format!("{line}  ·  {item}")
+        };
+        if addition.chars().count() > max_width && !line.is_empty() {
+            lines.push(Line::from(std::mem::take(&mut line)));
+            line = item;
+        } else {
+            line = addition;
         }
-    } else {
-        "q"
-    };
-    let compact = match locale {
-        Locale::Fr => format!("←→ panneau ↑↓vol Maj±3 {controls} {compact_quit}"),
-        Locale::Es => format!("←→ panel ↑↓vol Mayús±3 {controls} {compact_quit}"),
-        Locale::De => format!("←→Ausg. ↑↓Lautst. Umsch.±3 {controls} {compact_quit}"),
-        Locale::En => format!("←→output ↑↓vol Shift±3 {controls} {compact_quit}"),
-    };
-    if width >= 96 {
-        vec![Line::from(full)]
-    } else if width >= 56 {
-        vec![Line::from(compact)]
-    } else if width >= 43 {
-        let compact_output = match locale {
-            Locale::Fr => "panneau",
-            Locale::Es => "panel",
-            Locale::De => "Ausgang",
-            Locale::En => "output",
-        };
-        let short = format!("←→ {compact_output} ↑↓ {controls} q");
-        vec![Line::from(short)]
-    } else {
-        let (output_label, volume_label) = match locale {
-            Locale::Fr => ("←/→ panneau", "↑/↓ volume"),
-            Locale::Es => ("←/→ panel", "↑/↓ volumen"),
-            Locale::De => ("←/→ Ausgang", "↑/↓ Lautstärke"),
-            Locale::En => ("←/→ output", "↑/↓ volume"),
-        };
-        vec![
-            Line::from(output_label),
-            Line::from(volume_label),
-            Line::from(format!("{controls}  q")),
-        ]
     }
+    if !line.is_empty() {
+        lines.push(Line::from(line));
+    }
+    lines
 }
 
 fn draw_footer(
@@ -1114,23 +1109,30 @@ mod tests {
         }
         assert_eq!(
             command_legend(34, OutputSource::Monitor, Locale::Fr).len(),
-            3
+            4
         );
     }
 
     #[test]
     fn medium_width_layout_shows_the_complete_command_legend() {
         let text = rendered_text(65, 24, OutputSource::Monitor, OutputState::default());
-        for control in ["←→ panneau", "↑↓vol", "Maj±3", "m muet", "o mono", "q fin"] {
+        for control in [
+            "←/→ Sortie",
+            "↑/↓ Volume",
+            "Maj+↑/↓ ±3 dB",
+            "M Muet",
+            "O Mono",
+            "Q Quitter",
+        ] {
             assert!(text.contains(control), "missing legend item: {control}");
         }
         let headphones_text =
             rendered_text(65, 24, OutputSource::Headphones1, OutputState::default());
-        assert!(headphones_text.contains("m muet"));
+        assert!(headphones_text.contains("M Muet"));
         assert!(!headphones_text.contains("o N/D"));
         let headphones2_text =
             rendered_text(65, 24, OutputSource::Headphones2, OutputState::default());
-        assert!(headphones2_text.contains("m muet"));
+        assert!(headphones2_text.contains("M Muet"));
         assert!(!headphones2_text.contains("o N/D"));
     }
 
