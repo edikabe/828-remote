@@ -6,9 +6,9 @@ Les responsabilités doivent rester séparées : la télécommande physique ne c
 
 ## État actuel
 
-Le prototype `828-remote` est un programme Rust lancé sur l’ordinateur où fonctionne CueMix 5. Il se connecte au WebSocket local de CueMix et contrôle le trim MONITOR. Il propose aussi des contrôles Mute et MONO dont les identifiants sont documentés, mais dont l’effet matériel reste à valider.
+Le prototype `828-remote` est un programme Rust lancé sur l’ordinateur où fonctionne CueMix 5. Il se connecte au WebSocket local de CueMix et propose un carrousel MONITOR / HEADPHONES #1. Le volume et l’état du mute dépendent de la sortie sélectionnée. Les identifiants trim/mute Headphones #1 viennent d’un projet communautaire et restent à valider sur la carte ; aucun paramètre mono Headphones #1 n’est connu, donc ce contrôle est indiqué comme indisponible.
 
-Le code est réparti par responsabilité : `src/command.rs` définit l’enum `ControlCommand`, l’état de contrôle et le trait synchrone `Command`, qui applique une intention et produit éventuellement une action abstraite. Le parseur CLI et le décodeur clavier traduisent leurs déclencheurs en cette même enum ; ils ne construisent pas de trames. `src/protocol.rs` centralise les identifiants CueMix nommés, l’encodage des actions et le décodage des événements. `src/main.rs` orchestre les déclencheurs, le transport WebSocket et les événements clavier ; `src/ui.rs` dessine l’interface de contrôle Ratatui compacte et centrée. Ainsi, une future source réseau pourra appeler la même couche de commandes sans dépendre des touches ni du protocole binaire.
+Le code est réparti par responsabilité : `src/command.rs` définit l’enum `ControlCommand`, l’état de contrôle et le trait synchrone `Command`, qui applique une intention et produit éventuellement une action abstraite. Le parseur CLI et le décodeur clavier traduisent leurs déclencheurs en cette même enum ; ils ne construisent pas de trames. `src/protocol.rs` centralise les identifiants CueMix nommés, l’encodage des actions et le décodage des événements. `src/main.rs` orchestre les déclencheurs, le transport WebSocket et les événements clavier ; `src/ui.rs` dessine le carrousel de sorties Ratatui compact et centré. Ainsi, une future source réseau pourra appeler la même couche de commandes sans dépendre des touches ni du protocole binaire.
 
 L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son effet matériel, sa polarité et l’état initial transmis restent à valider sur la carte ; le mute `139b0000` reste lui aussi non validé.
 
@@ -16,15 +16,15 @@ L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son e
 
 ### 1. Interfaces de commande
 
-- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et interface Ratatui compacte et centrée avec une commande de volume MONITOR rotative, l’affichage des dB et l’état MUTE/MONO. Présente les états et les erreurs à l’utilisateur.
+- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et carrousel Ratatui compact et centré avec cadran rotatif et états MUTE/MONO propres aux sorties MONITOR et HEADPHONES #1. Présente les états et les erreurs à l’utilisateur.
 - **API réseau (future)** : reçoit des commandes de la télécommande ESP32 et retourne l’état utile. Elle expose des opérations métier stables, pas des identifiants CueMix ni des octets de protocole.
 - Les interfaces appellent la couche de contrôle ; elles ne parlent pas directement au WebSocket CueMix.
 
 ### 2. Contrôle métier
 
-Définit des opérations indépendantes du moyen de transport, par exemple : régler le niveau MONITOR, augmenter/diminuer le niveau, activer/désactiver le mute, basculer le MONITOR mono/stéréo, consulter l’état connu. Cette couche porte les limites, la sémantique et les conversions d’unités.
+Définit des opérations indépendantes du transport, par exemple : sélectionner une sortie, régler son niveau et son mute, basculer le MONITOR mono/stéréo et consulter l’état propre à chaque sortie. Cette couche porte les limites, la sémantique et les conversions d’unités.
 
-La relation `dB = -trim` est une observation empirique confirmée pour la configuration actuelle de l’utilisateur, pas une règle officielle MOTU. Les valeurs d’état inconnues doivent rester inconnues : ne pas inventer un état pour effectuer un toggle (mute ou mono).
+La relation `dB = -trim` est confirmée empiriquement uniquement pour MONITOR ; son application à Headphones #1 reste provisoire dans l’attente d’un test matériel. Ce n’est pas une règle officielle de MOTU. Les valeurs d’état inconnues doivent rester inconnues : ne pas inventer un état pour effectuer un toggle (mute ou mono).
 
 ### 3. Adaptateur CueMix 5 (existant, à isoler)
 

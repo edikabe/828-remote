@@ -5,13 +5,16 @@
 - [x] Documenter le protocole de communication local avec CueMix 5 : [notes de protocole](cuemix-protocol.md).
 - [x] Configurer l’hôte, le port et le numéro de série avec les options CLI ou des variables d’environnement.
 - [x] Ajouter un mode interactif au clavier avec affichage du niveau MONITOR et pas large de 3 dB via Maj+flèche.
-- [x] Remplacer l’affichage sur une ligne par une interface Ratatui compacte et centrée : commande de volume MONITOR rotative, affichage des dB bien visible et état MUTE/MONO.
+- [x] Remplacer l’affichage sur une ligne par un carrousel Ratatui compact et centré pour MONITOR et HEADPHONES #1, avec cadran rotatif et états MUTE/MONO propres à chaque sortie.
 - [x] Vérifier empiriquement dans CueMix la conversion MONITOR utilisée par le programme : trim 0–100 affiché comme 0 à −100 dB (correspondance rapportée par l’utilisateur, non officielle).
 - [x] Ajouter les commandes `mute` / `unmute` et la bascule interactive `m` pour le mute MONITOR.
 - [ ] Vérifier sur la 828 la polarité, l’état initial et l’effet réel de l’identifiant mute `139b0000`.
+- [ ] Vérifier les trims Headphones #1 `1388000f` / `1388000b`, la nécessité des deux écritures et la conversion `dB = -trim` sur la carte.
+- [ ] Vérifier sur la 828 l’identifiant mute Headphones #1 `0404000a`, sa polarité, son état initial et son effet matériel.
 - [x] Ajouter la bascule MONITOR mono/stéréo (`toggle-mono` / touche `o`), en exigeant un état initial connu.
 - [x] Confirmer l’identifiant MONITOR MONO `139a0000` (confirmation utilisateur).
 - [ ] Vérifier sur la 828 la polarité, l’effet matériel et l’état initial de MONITOR MONO `139a0000` (l’identifiant lui-même est confirmé).
+- [ ] Identifier et valider un paramètre mono/stéréo Headphones #1 ; l’interface affiche actuellement `N/A` et n’envoie aucune commande.
 
 - [x] Identifier le chemin de contrôle réseau officiel : CueMix 5 via le réseau local, avec la 828 connectée en Ethernet (voir [les notes réseau](network-protocol.md)).
 - [ ] Lire le guide utilisateur et valider sur la 828 les prérequis précis : découverte réseau, adressage et sécurité/mot de passe.

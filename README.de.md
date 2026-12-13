@@ -17,7 +17,7 @@ Ein großes Dankeschön an das Community-Projekt [CueMix-Bridge](https://github.
 
 ## Erster Schritt: lokaler Rust-Prototyp
 
-Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das Cargo-Paket heißt `remote-828`, da Rust keine Paketnamen erlaubt, die mit einer Ziffer beginnen. Ohne angegebenen Befehl öffnet es eine kompakte, zentrierte Ratatui-MONITOR-Oberfläche mit drehbarem Lautstärkeregler, gut sichtbarer dB-Anzeige und Mute-/Mono-Status (ON/OFF oder `?`, wenn unbekannt). ↑/↓ ändert den Pegel um 1 dB; sobald das Terminal eine Tastenwiederholung meldet, wird beim Halten alle 250 ms wiederholt und nach 1/3/5 Sekunden auf 2/3/5 dB beschleunigt. Umschalt+↑/↓ ändert den Pegel um 3 dB. Mit `m` wird MONITOR-Mute umgeschaltet, mit `o` MONITOR zwischen Mono und Stereo, und mit `q` oder Esc wird das Programm beendet.
+Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das Cargo-Paket heißt `remote-828`, da Rust keine Paketnamen erlaubt, die mit einer Ziffer beginnen. Ohne Befehl öffnet es ein kompaktes, zentriertes Ratatui-Karussell für MONITOR und HEADPHONES #1 mit Drehregler, dB-Anzeige und quellenspezifischem Mute-/Mono-Status. ←/→ wählt den Ausgang; ↑/↓ regelt dessen Lautstärke, `m` schaltet dessen Mute und `o` schaltet MONITOR zwischen Mono und Stereo. Mono für HEADPHONES #1 ist nicht verfügbar, da keine Parameter-ID gefunden wurde. Beim Halten wiederholt ↑/↓ alle 250 ms, sobald das Terminal Tastenwiederholung meldet, und beschleunigt nach 1/3/5 Sekunden auf 2/3/5 dB; Umschalt+↑/↓ ändert den Pegel um 3 dB. Mit `q` oder Esc wird das Programm beendet.
 
 Der Benutzer hat die Zuordnung `dB = -trim` auf seiner 828 empirisch bestätigt. Sie ist eine Beobachtung und keine offizielle MOTU-Protokollspezifikation.
 
@@ -28,7 +28,7 @@ mise run control --
 mise run control -- interactive
 ```
 
-Die interaktive Taste `m` schaltet MONITOR-Mute nur um, wenn CueMix den aktuellen Zustand übermittelt hat. Die Einzelbefehle `mute` und `unmute` erzwingen Mute ein- beziehungsweise ausgeschaltet. `toggle-mono` schaltet MONITOR nur dann zwischen Mono und Stereo um, wenn der aktuelle Zustand bekannt ist. Der Benutzer hat bestätigt, dass die MONITOR-MONO-ID `139a0000` korrekt ist; ihre Hardwarewirkung, Polarität und das Verhalten des Anfangszustands müssen auf der 828 noch überprüft werden. Die Mute-ID `139b0000` und ihr Verhalten sind ebenfalls noch nicht verifiziert. Die Einzelbefehle `up` und `down` sind ebenfalls verfügbar.
+Die Taste `m` schaltet Mute des ausgewählten Ausgangs nur um, wenn CueMix dessen Zustand übermittelt hat; MONITOR und HEADPHONES #1 werden getrennt verfolgt. Die Trim-IDs `1388000f`/`1388000b` und Mute-ID `0404000a` für Headphones #1 stammen aus der Community-Zuordnung CueMix-Bridge und müssen an dieser 828 noch geprüft werden. Eine Mono-ID für Headphones #1 wurde nicht gefunden; `o` sendet in diesem Panel daher keinen Befehl. Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt, aber ihre Hardwarewirkung/Polarität und die MONITOR-Mute-ID `139b0000` sind noch nicht verifiziert. Die Einzelbefehle `mute`/`unmute` und `toggle-mono` gelten weiterhin für MONITOR; `up` und `down` sind ebenfalls verfügbar.
 
 Die Beispiel-Seriennummer `828E0000XX` ist fiktiv; ersetze sie mit `--serial` oder `MOTU_SERIAL` durch deine eigene. Standardmäßig verwendet die Anwendung `127.0.0.1:1281`:
 

@@ -6,9 +6,9 @@ Las responsabilidades deben mantenerse separadas: el mando físico no debe conoc
 
 ## Estado actual
 
-El prototipo `828-remote` es un programa Rust que se ejecuta en el ordenador donde funciona CueMix 5. Se conecta al WebSocket local de CueMix y controla el trim MONITOR. También ofrece controles de Mute y MONO cuyos identificadores están documentados, pero cuyos efectos en el hardware aún deben validarse.
+El prototipo `828-remote` es un programa Rust que se ejecuta en el ordenador donde funciona CueMix 5. Se conecta al WebSocket local de CueMix y ofrece un carrusel MONITOR / HEADPHONES #1. El volumen y el estado de mute corresponden a la salida seleccionada. Los ID de trim/mute de Headphones #1 proceden de un proyecto comunitario y aún deben validarse en el hardware; no se conoce ningún parámetro mono para Headphones #1, por lo que ese control aparece como no disponible.
 
-El código está separado por responsabilidades: `src/command.rs` define el enum `ControlCommand`, el estado de control y el trait síncrono `Command`, que aplica una intención y puede producir una acción abstracta. El analizador de CLI y el decodificador del teclado traducen sus activadores al mismo enum; ninguno construye tramas. `src/protocol.rs` centraliza los identificadores CueMix con nombre, la codificación de acciones y la decodificación de eventos. `src/main.rs` coordina los activadores, el transporte WebSocket y los eventos del teclado; `src/ui.rs` dibuja la interfaz Ratatui de control compacta y centrada. Así, una futura entrada de red podrá llamar a la misma capa de comandos sin depender del teclado ni del protocolo binario.
+El código está separado por responsabilidades: `src/command.rs` define el enum `ControlCommand`, el estado de control y el trait síncrono `Command`, que aplica una intención y puede producir una acción abstracta. El analizador de CLI y el decodificador del teclado traducen sus activadores al mismo enum; ninguno construye tramas. `src/protocol.rs` centraliza los identificadores CueMix con nombre, la codificación de acciones y la decodificación de eventos. `src/main.rs` coordina los activadores, el transporte WebSocket y los eventos del teclado; `src/ui.rs` dibuja el carrusel de salidas Ratatui compacto y centrado. Así, una futura entrada de red podrá llamar a la misma capa de comandos sin depender del teclado ni del protocolo binario.
 
 El usuario confirmó el ID MONITOR MONO `139a0000`. Su efecto en el hardware, la polaridad y el estado inicial recibido aún deben verificarse; el ID Mute `139b0000` tampoco está validado.
 
@@ -16,15 +16,15 @@ El usuario confirmó el ID MONITOR MONO `139a0000`. Su efecto en el hardware, la
 
 ### 1. Interfaces de comandos
 
-- **CLI local (existente):** parámetros de conexión, comandos puntuales (`up`, `down`, `mute`, `unmute`) e interfaz Ratatui compacta y centrada con un gran dial giratorio MONITOR, lectura destacada en dB y estados MUTE/MONO. Presenta al usuario el estado y los errores.
+- **CLI local (existente):** parámetros de conexión, comandos puntuales (`up`, `down`, `mute`, `unmute`) e carrusel Ratatui compacto y centrado con mando giratorio y estados MUTE/MONO propios de MONITOR y HEADPHONES #1. Presenta al usuario el estado y los errores.
 - **API de red (futura):** recibe comandos del mando ESP32 y devuelve el estado útil. Expone operaciones de dominio estables, no IDs CueMix ni bytes del protocolo.
 - Las interfaces llaman a la capa de control; no se comunican directamente con el WebSocket de CueMix.
 
 ### 2. Control de dominio
 
-Define operaciones independientes del transporte, por ejemplo: ajustar el nivel MONITOR, subirlo/bajarlo, activar/desactivar el mute, alternar MONITOR entre mono y estéreo y consultar el estado conocido. Esta capa gestiona límites, semántica y conversiones de unidades.
+Define operaciones independientes del transporte, por ejemplo: seleccionar una salida, ajustar su nivel y mute, alternar MONITOR entre mono y estéreo y consultar el estado de cada salida. Esta capa gestiona límites, semántica y conversiones de unidades.
 
-La relación `dB = -trim` es una observación empírica confirmada para la configuración actual del usuario, no una regla oficial de MOTU. Los estados desconocidos deben seguir siendo desconocidos: no se debe inventar un estado para alternar Mute o MONO.
+La relación `dB = -trim` se confirmó empíricamente solo para MONITOR; su aplicación a Headphones #1 es provisional hasta validarla en el hardware. No es una regla oficial de MOTU. Los estados desconocidos deben seguir siendo desconocidos: no se debe inventar un estado para alternar Mute o MONO.
 
 ### 3. Adaptador de CueMix 5 (existente, por aislar)
 

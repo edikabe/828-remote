@@ -17,9 +17,9 @@ A big thank-you to the community project [CueMix-Bridge](https://github.com/Rade
 
 ## First step: local Rust prototype
 
-The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a centered, compact Ratatui monitor interface with a rotating volume knob, prominent dB readout, and Mute/Mono state (ON/OFF, or `?` when unknown). Press ↑/↓ for a 1 dB adjustment; holding an arrow accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds. Shift+↑/↓ adjusts by 3 dB. Press `m` to toggle MONITOR mute, `o` to toggle MONITOR mono/stereo, and `q` or Esc to quit.
+The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITOR and HEADPHONES #1, with a rotating volume knob, dB readout, and source-specific Mute/Mono status. Use ←/→ to select an output; ↑/↓ adjusts its volume, `m` toggles its mute, and `o` toggles MONITOR mono/stereo. Headphones #1 mono is currently unavailable because no parameter ID has been identified. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit.
 
-The `dB = -trim` mapping was empirically confirmed by the user on their 828. It is an observation, not an official MOTU protocol specification.
+The `dB = -trim` mapping was empirically confirmed by the user for MONITOR on their 828. The Headphones #1 readout uses the same mapping provisionally; its trim IDs and dB relationship have not been verified on the device. These are observations, not an official MOTU protocol specification.
 
 ```sh
 mise install
@@ -28,7 +28,7 @@ mise run control --
 mise run control -- interactive
 ```
 
-The interactive `m` key toggles MONITOR mute only if its current state has been received from CueMix. One-shot `mute` and `unmute` commands force mute on or off. `toggle-mono` toggles MONITOR between mono and stereo only when the current state is known. The MONITOR MONO ID `139a0000` was confirmed by the user; its hardware effect, polarity, and initial-state behavior still need verification on the 828. The Mute ID `139b0000` and its behavior also remain unverified. One-shot `up` and `down` commands are available as well.
+The interactive `m` key toggles mute for the selected output only when its state has been received from CueMix; MONITOR and HEADPHONES #1 states are tracked separately. Headphones #1 trim IDs `1388000f`/`1388000b` and mute ID `0404000a` come from the community CueMix-Bridge mapping and remain unverified on this 828. No Headphones #1 mono ID was found, so `o` does not send a command for that panel. The MONITOR MONO ID `139a0000` was confirmed by the user, but its hardware effect/polarity and MONITOR mute ID `139b0000` remain unverified. One-shot `mute`/`unmute` and `toggle-mono` still target MONITOR; one-shot `up` and `down` are also available.
 
 The example device serial is the fictional placeholder `828E0000XX`; replace it with your own serial using `--serial` or `MOTU_SERIAL`. The application defaults to `127.0.0.1:1281`:
 

@@ -6,9 +6,9 @@ Responsibilities should remain separate: the physical remote must not know CueMi
 
 ## Current state
 
-The `828-remote` prototype is a Rust program that runs on the computer where CueMix 5 is running. It connects to CueMix's local WebSocket and controls the MONITOR trim. It also offers Mute and MONO controls whose parameter IDs are documented, but whose hardware effects still need validation.
+The `828-remote` prototype is a Rust program that runs on the computer where CueMix 5 is running. It connects to CueMix's local WebSocket and provides a carousel for MONITOR and HEADPHONES #1. Volume and mute state are scoped to the selected output. The Headphones #1 trim/mute IDs are community-derived and still need hardware validation; no Headphones #1 mono parameter is known, so that control is marked unavailable.
 
-Code is separated by responsibility: `src/command.rs` defines the `ControlCommand` enum, control state, and synchronous `Command` trait, which applies an intent and may produce an abstract action. The CLI parser and keyboard decoder translate their triggers into the same enum; neither constructs protocol frames. `src/protocol.rs` centralizes named CueMix parameter IDs, action encoding, and event decoding. `src/main.rs` orchestrates triggers, WebSocket transport, and terminal input/events; `src/ui.rs` renders the compact, centered Ratatui monitor interface. A future network input can therefore call the same command layer without depending on keyboard input or the binary protocol.
+Code is separated by responsibility: `src/command.rs` defines the `ControlCommand` enum, control state, and synchronous `Command` trait, which applies an intent and may produce an abstract action. The CLI parser and keyboard decoder translate their triggers into the same enum; neither constructs protocol frames. `src/protocol.rs` centralizes named CueMix parameter IDs, action encoding, and event decoding. `src/main.rs` orchestrates triggers, WebSocket transport, and terminal input/events; `src/ui.rs` renders the compact, centered Ratatui output carousel. A future network input can therefore call the same command layer without depending on keyboard input or the binary protocol.
 
 The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, polarity, and initial reported state still need verification; Mute ID `139b0000` is also unverified.
 
@@ -16,15 +16,15 @@ The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, p
 
 ### 1. Command interfaces
 
-- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui mode with a rotating MONITOR volume knob, prominent dB readout, and MUTE/MONO state. Presents state and errors to the user.
+- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui carousel with a rotating volume knob and source-specific MUTE/MONO status for MONITOR and HEADPHONES #1. Presents state and errors to the user.
 - **Network API (future):** receives commands from the ESP32 remote and returns useful state. It exposes stable domain operations, not CueMix IDs or protocol bytes.
 - Interfaces call the control layer; they do not talk to the CueMix WebSocket directly.
 
 ### 2. Domain control
 
-Defines transport-independent operations, for example: set MONITOR level, raise/lower level, enable/disable mute, toggle MONITOR mono/stereo, and read known state. This layer owns limits, semantics, and unit conversions.
+Defines transport-independent operations, for example: select an output, adjust its level, enable/disable its mute, toggle MONITOR mono/stereo, and read per-output state. This layer owns limits, semantics, and unit conversions.
 
-The `dB = -trim` relationship is an empirical observation confirmed for the user's current setup, not an official MOTU rule. Unknown state must remain unknown: do not invent a state to perform a toggle (Mute or MONO).
+The `dB = -trim` relationship is empirically confirmed for MONITOR only; applying it to Headphones #1 remains provisional pending hardware validation, and it is not an official MOTU rule. Unknown state must remain unknown: do not invent a state to perform a toggle (Mute or MONO).
 
 ### 3. CueMix 5 adapter (existing, to be isolated)
 

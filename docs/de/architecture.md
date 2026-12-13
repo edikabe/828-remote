@@ -6,9 +6,9 @@ Die Zuständigkeiten sollen getrennt bleiben: Die physische Fernbedienung kennt 
 
 ## Aktueller Stand
 
-Der Prototyp `828-remote` ist ein Rust-Programm, das auf dem Computer läuft, auf dem CueMix 5 ausgeführt wird. Es verbindet sich mit CueMix' lokalem WebSocket und steuert den MONITOR-Trim. Außerdem bietet es Mute- und MONO-Steuerungen mit dokumentierten Parameter-IDs, deren Hardwarewirkung jedoch noch überprüft werden muss.
+Der Prototyp `828-remote` ist ein Rust-Programm, das auf dem Computer läuft, auf dem CueMix 5 ausgeführt wird. Es verbindet sich mit CueMix' lokalem WebSocket und bietet ein Karussell für MONITOR und HEADPHONES #1. Lautstärke und Mute-Zustand gelten jeweils für den ausgewählten Ausgang. Die Trim-/Mute-IDs für Headphones #1 stammen aus einem Community-Projekt und müssen an der Hardware geprüft werden; für Headphones #1 ist keine Mono-Parameter-ID bekannt, daher wird diese Steuerung als nicht verfügbar angezeigt.
 
-Der Code ist nach Zuständigkeiten aufgeteilt: `src/command.rs` definiert das Enum `ControlCommand`, den Steuerzustand und das synchrone Trait `Command`, das eine Absicht anwendet und gegebenenfalls eine abstrakte Aktion erzeugt. Der CLI-Parser und der Tastaturdecoder übersetzen ihre Auslöser in dasselbe Enum; keiner von beiden erstellt Protokollframes. `src/protocol.rs` zentralisiert benannte CueMix-Parameter-IDs, die Aktionskodierung und die Ereignisdekodierung. `src/main.rs` koordiniert Auslöser, WebSocket-Transport und Tastaturereignisse; `src/ui.rs` zeichnet die kompakte, zentrierte Ratatui-Monitoroberfläche. Eine zukünftige Netzwerkquelle kann daher dieselbe Befehlsschicht verwenden, ohne von Tastatureingaben oder dem Binärprotokoll abhängig zu sein.
+Der Code ist nach Zuständigkeiten aufgeteilt: `src/command.rs` definiert das Enum `ControlCommand`, den Steuerzustand und das synchrone Trait `Command`, das eine Absicht anwendet und gegebenenfalls eine abstrakte Aktion erzeugt. Der CLI-Parser und der Tastaturdecoder übersetzen ihre Auslöser in dasselbe Enum; keiner von beiden erstellt Protokollframes. `src/protocol.rs` zentralisiert benannte CueMix-Parameter-IDs, die Aktionskodierung und die Ereignisdekodierung. `src/main.rs` koordiniert Auslöser, WebSocket-Transport und Tastaturereignisse; `src/ui.rs` zeichnet das kompakte, zentrierte Ratatui-Ausgangskarussell. Eine zukünftige Netzwerkquelle kann daher dieselbe Befehlsschicht verwenden, ohne von Tastatureingaben oder dem Binärprotokoll abhängig zu sein.
 
 Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Polarität und übermittelter Anfangszustand müssen noch geprüft werden; auch die Mute-ID `139b0000` ist nicht validiert.
 
@@ -16,15 +16,15 @@ Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Pol
 
 ### 1. Befehlsschnittstellen
 
-- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompakter, zentrierter Ratatui-Modus mit drehbarem MONITOR-Lautstärkeregler, gut sichtbarer dB-Anzeige und MUTE-/MONO-Zustand. Zeigt Zustand und Fehler an.
+- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompaktes, zentriertes Ratatui-Karussell mit Drehregler und quellenspezifischem MUTE-/MONO-Status für MONITOR und HEADPHONES #1. Zeigt Zustand und Fehler an.
 - **Netzwerk-API (zukünftig):** Nimmt Befehle von der ESP32-Fernbedienung entgegen und gibt relevante Zustände zurück. Sie bietet stabile Fachoperationen statt CueMix-IDs oder Protokollbytes.
 - Schnittstellen rufen die Steuerschicht auf; sie kommunizieren nicht direkt mit dem CueMix-WebSocket.
 
 ### 2. Fachliche Steuerung
 
-Definiert transportunabhängige Operationen, zum Beispiel: MONITOR-Pegel setzen, erhöhen/verringern, Mute ein-/ausschalten, MONITOR zwischen Mono und Stereo umschalten und bekannten Zustand abfragen. Diese Schicht verantwortet Grenzen, Semantik und Einheitenumrechnungen.
+Definiert transportunabhängige Operationen, zum Beispiel: Ausgang auswählen, dessen Pegel und Mute steuern, MONITOR zwischen Mono und Stereo umschalten und den Zustand jedes Ausgangs abfragen. Diese Schicht verantwortet Grenzen, Semantik und Einheitenumrechnungen.
 
-Die Beziehung `dB = -trim` ist eine empirische Beobachtung, die für die aktuelle Konfiguration des Benutzers bestätigt wurde, keine offizielle MOTU-Regel. Unbekannter Zustand muss unbekannt bleiben: Für ein Umschalten von Mute oder MONO darf kein Zustand angenommen werden.
+Die Beziehung `dB = -trim` wurde empirisch nur für MONITOR bestätigt; für Headphones #1 ist sie bis zur Hardwareprüfung vorläufig. Sie ist keine offizielle MOTU-Regel. Unbekannter Zustand muss unbekannt bleiben: Für ein Umschalten von Mute oder MONO darf kein Zustand angenommen werden.
 
 ### 3. CueMix-5-Adapter (vorhanden, zu isolieren)
 

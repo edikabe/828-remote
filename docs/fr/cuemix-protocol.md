@@ -20,7 +20,7 @@ Pour le trim MONITOR, le prototype envoie une valeur sur un octet :
 13 93 00 00 00 01 <trim>
 ```
 
-Les événements MONITOR reçus par le programme comportent cinq octets : l’identifiant sur quatre octets, puis la valeur sur un octet. Ce format est observé et implémenté pour les paramètres utilisés par le prototype ; il ne constitue pas une grammaire générale officiellement publiée par MOTU.
+Les événements des paramètres reconnus par le programme comportent cinq octets : l’identifiant sur quatre octets, puis la valeur sur un octet. Ce format est observé et implémenté pour les paramètres utilisés par le prototype ; il ne constitue pas une grammaire générale officiellement publiée par MOTU.
 
 ## Paramètres actuellement utilisés
 
@@ -29,8 +29,11 @@ Les événements MONITOR reçus par le programme comportent cinq octets : l’id
 | Trim MONITOR | `13930000` | Valeur sur 1 octet, bornée à 0–100 ; plus le trim est bas, plus le niveau est fort | Confirmé fonctionnel par l’utilisateur sur sa 828 |
 | MONITOR mono/stéréo | `139a0000` | Valeur binaire observée dans l’événement ; bascule autorisée uniquement si l’état est connu | Identifiant confirmé par l’utilisateur ; polarité et effet matériel restent à vérifier |
 | Mute MONITOR | `139b0000` | Valeur binaire observée dans l’événement ; bascule autorisée uniquement si l’état est connu | Identifiant, polarité et effet matériel restent à vérifier |
+| Trim Headphones #1 | `1388000f`, `1388000b` | Les deux identifiants sont écrits avec le même trim 0–100, d’après les deux mappings `PHONES 1` de CueMix-Bridge | Candidats issus du bridge ; lien entre les identifiants et comportement matériel non vérifiés sur la 828 de l’utilisateur |
+| Mute Headphones #1 | `0404000a` | Candidat binaire : 1 = ON, 0 = OFF ; bascule uniquement si l’état est connu | Nommé `HP1 MUTE` dans CueMix-Bridge ; effet matériel non vérifié sur la 828 de l’utilisateur |
+| Mono/stéréo Headphones #1 | — | Aucun mapping trouvé dans la configuration CueMix-Bridge examinée ; l’interface affiche `N/A` et n’envoie aucune commande | Non pris en charge tant qu’aucun identifiant n’est identifié |
 
-Le programme affiche `dB = -trim`. Cette correspondance a été vérifiée empiriquement par l’utilisateur dans CueMix 5 sur sa configuration ; ce n’est pas une conversion officielle publiée par MOTU.
+Le programme affiche `dB = -trim`. L’utilisateur a vérifié empiriquement cette correspondance pour MONITOR dans CueMix 5 ; ce n’est pas une conversion officielle publiée par MOTU. CueMix-Bridge nomme les deux identifiants de trim casque `PHONES 1`, mais ne documente pas leur relation ni ne confirme que la conversion MONITOR en dB s’applique à Headphones #1 ; l’affichage du casque est provisoire.
 
 Les identifiants, encodages et décodages sont centralisés dans `src/protocol.rs`. Les intentions de contrôle sont définies séparément dans `src/command.rs`, sans identifiants ni octets CueMix.
 
@@ -39,8 +42,13 @@ Les identifiants, encodages et décodages sont centralisés dans `src/protocol.r
 - Le WebSocket et le format binaire sont non documentés officiellement, susceptibles de changer et sans garantie de compatibilité entre versions de CueMix 5 ou modèles MOTU.
 - La présence d’un service local ne signifie pas qu’il soit accessible depuis le réseau. Ne pas exposer ce WebSocket directement à Internet ou à un réseau non fiable.
 - La découverte, l’authentification, les permissions, la négociation de version et une requête générale de l’état initial ne sont pas spécifiées ici.
-- Les bascules mute et mono exigent un état connu ; le programme refuse de deviner cet état. Les contrôles qui ne figurent pas dans le tableau n’ont pas été validés sur la 828 de l’utilisateur.
+- Les bascules mute et mono exigent un état connu ; le programme refuse de deviner cet état. Le mute est suivi séparément pour MONITOR et Headphones #1. Le mapping CueMix-Bridge examiné ne contient aucun paramètre mono/stéréo Headphones #1 ; le programme l’indique comme indisponible au lieu de réutiliser l’identifiant mono MONITOR.
+- Les identifiants trim/mute Headphones #1 proviennent d’un projet communautaire, pas d’une API MOTU officielle, et n’ont pas encore été testés sur la 828 de l’utilisateur.
 - Le support officiel du contrôle réseau via CueMix 5 ne constitue pas une garantie de support pour l’API WebSocket locale utilisée par le prototype.
+
+## Référence communautaire
+
+- [Mapping CueMix 5 de CueMix-Bridge](https://github.com/RadekPilich/CueMix-Bridge/blob/a8cfa1ae8bac13f0043e082a4f0f04c53dc1df3e/config/config-cuemix5.js)
 
 ## Références officielles
 

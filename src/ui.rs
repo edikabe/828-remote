@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use crate::command::ControlState;
+use crate::command::{OutputSource, OutputState};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction as LayoutDirection, Layout, Rect},
@@ -29,7 +29,21 @@ enum SwitchKind {
     Mono,
 }
 
-pub fn draw(frame: &mut Frame<'_>, state: ControlState, db: i16, notice: Option<&str>) {
+#[derive(Clone, Copy)]
+enum SwitchValue {
+    On,
+    Off,
+    Unknown,
+    Unavailable,
+}
+
+pub fn draw(
+    frame: &mut Frame<'_>,
+    source: OutputSource,
+    state: &OutputState,
+    db: Option<i16>,
+    notice: Option<&str>,
+) {
     let area = frame.area();
     frame.render_widget(
         Block::default().style(Style::default().bg(BACKGROUND)),
@@ -37,12 +51,19 @@ pub fn draw(frame: &mut Frame<'_>, state: ControlState, db: i16, notice: Option<
     );
 
     if area.width < 34 || area.height < 16 {
-        draw_too_small(frame, area, state, db, notice);
+        draw_too_small(frame, area, source, state, db, notice);
         return;
     }
 
     let wide = area.width >= 78 && area.height >= 18;
-    let max_height = if wide { 18 } else { 21 };
+    let multiline_legend = notice.is_none() && area.width < 43;
+    let max_height = if wide {
+        18
+    } else if multiline_legend {
+        22
+    } else {
+        21
+    };
     let app_width = area.width.min(100);
     let app_height = area.height.min(max_height);
     let app_area = Rect::new(
@@ -57,27 +78,30 @@ pub fn draw(frame: &mut Frame<'_>, state: ControlState, db: i16, notice: Option<
         .constraints([
             Constraint::Length(3),
             Constraint::Min(1),
-            Constraint::Length(3),
+            Constraint::Length(if multiline_legend { 5 } else { 3 }),
         ])
         .areas(app_area);
 
-    draw_header(frame, header, db);
+    draw_header(frame, header, source, db);
     if wide {
-        draw_wide_body(frame, body, state);
+        draw_wide_body(frame, body, source, state);
     } else {
-        draw_narrow_body(frame, body, state);
+        draw_narrow_body(frame, body, source, state);
     }
     draw_footer(frame, footer, notice);
 }
 
-fn draw_header(frame: &mut Frame<'_>, area: Rect, db: i16) {
+fn draw_header(frame: &mut Frame<'_>, area: Rect, source: OutputSource, db: Option<i16>) {
+    let db_label = db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"));
     let title = Line::from(vec![
+        Span::styled("←  ", Style::default().fg(CYAN)),
         Span::styled(
-            "MOTU 828  •  VOLUME   ",
+            source.label(),
             Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
         ),
+        Span::styled("  →   VOLUME   ", Style::default().fg(MUTED_TEXT)),
         Span::styled(
-            format!("{db} dB"),
+            db_label,
             Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
         ),
     ]);
@@ -89,7 +113,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, db: i16) {
     );
 }
 
-fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, state: ControlState) {
+fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state: &OutputState) {
     let [mute, center, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([
@@ -99,12 +123,22 @@ fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, state: ControlState) {
         ])
         .areas(area);
 
-    draw_switch(frame, mute, SwitchKind::Mute, state.muted);
+    draw_switch(
+        frame,
+        mute,
+        SwitchKind::Mute,
+        switch_value(state.muted, false),
+    );
     draw_knob(frame, center, state.trim);
-    draw_switch(frame, mono, SwitchKind::Mono, state.mono);
+    draw_switch(
+        frame,
+        mono,
+        SwitchKind::Mono,
+        switch_value(state.mono, !source.supports_mono()),
+    );
 }
 
-fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, state: ControlState) {
+fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state: &OutputState) {
     let switches_height = area.height.min(3);
     let knob_height = area.height.saturating_sub(switches_height).min(12);
     let [knob, switches] = Layout::default()
@@ -120,55 +154,91 @@ fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, state: ControlState) {
         .direction(LayoutDirection::Horizontal)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .areas(switches);
-    draw_switch(frame, mute, SwitchKind::Mute, state.muted);
-    draw_switch(frame, mono, SwitchKind::Mono, state.mono);
+    draw_switch(
+        frame,
+        mute,
+        SwitchKind::Mute,
+        switch_value(state.muted, false),
+    );
+    draw_switch(
+        frame,
+        mono,
+        SwitchKind::Mono,
+        switch_value(state.mono, !source.supports_mono()),
+    );
 }
 
-fn draw_knob(frame: &mut Frame<'_>, area: Rect, trim: u8) {
-    let knob_area = area;
-    let inner_width = f64::from(knob_area.width.saturating_sub(2).max(1));
-    let inner_height = f64::from(knob_area.height.saturating_sub(2).max(1));
+fn switch_value(value: Option<bool>, unavailable: bool) -> SwitchValue {
+    if unavailable {
+        SwitchValue::Unavailable
+    } else {
+        match value {
+            Some(true) => SwitchValue::On,
+            Some(false) => SwitchValue::Off,
+            None => SwitchValue::Unknown,
+        }
+    }
+}
+
+fn draw_knob(frame: &mut Frame<'_>, area: Rect, trim: Option<u8>) {
+    let inner_width = f64::from(area.width.saturating_sub(2).max(1));
+    let inner_height = f64::from(area.height.saturating_sub(2).max(1));
     // Braille cells are twice as wide as they are tall in dot coordinates.
     let x_half = (inner_width / (2.0 * inner_height)).max(0.8);
-    let loudness = 1.0 - f64::from(trim) / 100.0;
-    let angle = (-0.75 + 1.5 * loudness) * PI;
     let ring = Circle {
         x: 0.0,
         y: 0.0,
         radius: 0.70,
         color: BORDER,
     };
-    let needle = CanvasLine::new(0.0, 0.0, 0.52 * angle.cos(), 0.52 * angle.sin(), CYAN);
     let hub = Circle {
         x: 0.0,
         y: 0.0,
         radius: 0.09,
         color: TEXT,
     };
+    let needle = trim.map(|trim| {
+        let loudness = 1.0 - f64::from(trim) / 100.0;
+        let angle = (-0.75 + 1.5 * loudness) * PI;
+        CanvasLine::new(0.0, 0.0, 0.52 * angle.cos(), 0.52 * angle.sin(), CYAN)
+    });
+    let title = if trim.is_some() {
+        "VOLUME • ↑ plus fort / ↓ moins fort"
+    } else {
+        "VOLUME • en attente de CueMix"
+    };
 
     frame.render_widget(
         Canvas::default()
-            .block(panel_block("VOLUME • ↑ plus fort / ↓ moins fort"))
+            .block(panel_block(title))
             .marker(Marker::Braille)
             .x_bounds([-x_half, x_half])
             .y_bounds([-1.0, 1.0])
             .paint(|context| {
                 context.draw(&ring);
-                context.draw(&needle);
+                if let Some(needle) = &needle {
+                    context.draw(needle);
+                }
                 context.draw(&hub);
             }),
-        knob_area,
+        area,
     );
 }
 
-fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: Option<bool>) {
+fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: SwitchValue) {
     let (title, value, detail, color) = match (kind, state) {
-        (SwitchKind::Mute, Some(true)) => ("MUTE", "ON", "MUET", RED),
-        (SwitchKind::Mute, Some(false)) => ("MUTE", "OFF", "SON ACTIF", GREEN),
-        (SwitchKind::Mute, None) => ("MUTE", "?", "ÉTAT INCONNU", AMBER),
-        (SwitchKind::Mono, Some(true)) => ("MONO", "ON", "MONO", AMBER),
-        (SwitchKind::Mono, Some(false)) => ("MONO", "OFF", "STÉRÉO", CYAN),
-        (SwitchKind::Mono, None) => ("MONO", "?", "ÉTAT INCONNU", AMBER),
+        (SwitchKind::Mute, SwitchValue::On) => ("MUTE", "ON", "MUET", RED),
+        (SwitchKind::Mute, SwitchValue::Off) => ("MUTE", "OFF", "SON ACTIF", GREEN),
+        (SwitchKind::Mute, SwitchValue::Unknown) => ("MUTE", "?", "ÉTAT INCONNU", AMBER),
+        (SwitchKind::Mono, SwitchValue::On) => ("MONO", "ON", "MONO", AMBER),
+        (SwitchKind::Mono, SwitchValue::Off) => ("MONO", "OFF", "STÉRÉO", CYAN),
+        (SwitchKind::Mono, SwitchValue::Unknown) => ("MONO", "?", "ÉTAT INCONNU", AMBER),
+        (SwitchKind::Mono, SwitchValue::Unavailable) => {
+            ("MONO", "N/A", "NON DISPONIBLE", MUTED_TEXT)
+        }
+        (SwitchKind::Mute, SwitchValue::Unavailable) => {
+            ("MUTE", "N/A", "NON DISPONIBLE", MUTED_TEXT)
+        }
     };
 
     let block = panel_block(title);
@@ -210,11 +280,31 @@ fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: Optio
     );
 }
 
+fn command_legend(width: u16) -> Vec<Line<'static>> {
+    match width {
+        86.. => vec![Line::from(
+            "←/→ panneau   ↑/↓ volume   Maj+↑/↓ ±3 dB   m mute   o mono   q quitter",
+        )],
+        56.. => vec![Line::from(
+            "←/→ choix  ↑/↓ vol  Maj±3dB  m mute  o mono  q sortir",
+        )],
+        43.. => vec![Line::from("←→ écran ↑↓ vol Maj±3 m mute o mono q fin")],
+        _ => vec![
+            Line::from("←/→ panneau"),
+            Line::from("↑/↓ volume  Maj ±3 dB"),
+            Line::from("m mute  o mono  q quitter"),
+        ],
+    }
+}
+
 fn draw_footer(frame: &mut Frame<'_>, area: Rect, notice: Option<&str>) {
-    let text = notice.unwrap_or("↑/↓ volume   Maj+↑/↓ ±3 dB   M mute   O mono   Q quitter");
     let color = if notice.is_some() { AMBER } else { MUTED_TEXT };
+    let paragraph = match notice {
+        Some(text) => Paragraph::new(text),
+        None => Paragraph::new(command_legend(area.width)),
+    };
     frame.render_widget(
-        Paragraph::new(text)
+        paragraph
             .style(Style::default().fg(color))
             .alignment(Alignment::Center)
             .block(panel_block("COMMANDES")),
@@ -225,27 +315,37 @@ fn draw_footer(frame: &mut Frame<'_>, area: Rect, notice: Option<&str>) {
 fn draw_too_small(
     frame: &mut Frame<'_>,
     area: Rect,
-    state: ControlState,
-    db: i16,
+    source: OutputSource,
+    state: &OutputState,
+    db: Option<i16>,
     notice: Option<&str>,
 ) {
     let mute = switch_label(state.muted);
-    let mono = switch_label(state.mono);
+    let mono = if source.supports_mono() {
+        switch_label(state.mono)
+    } else {
+        "N/A"
+    };
+    let db_label = db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"));
     let help_or_notice = match notice {
         Some(message) => Line::from(Span::styled(
             message,
             Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
         )),
         None => Line::from(Span::styled(
-            "↑/↓ volume  m mute  o mono  q quitter",
+            "←/→ panel  ↑/↓ volume  m mute  o mono  q quitter",
             Style::default().fg(MUTED_TEXT),
         )),
     };
     let lines = vec![
-        Line::from(Span::styled(
-            format!("{db} dB"),
-            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
-        )),
+        Line::from(vec![
+            Span::styled(source.label(), Style::default().fg(TEXT)),
+            Span::raw("  "),
+            Span::styled(
+                db_label,
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            ),
+        ]),
         Line::from(format!("MUTE {mute}   MONO {mono}")),
         help_or_notice,
     ];
@@ -281,11 +381,19 @@ mod tests {
 
     use super::*;
 
-    fn rendered_text(width: u16, height: u16, state: ControlState) -> String {
+    fn rendered_text(width: u16, height: u16, source: OutputSource, state: OutputState) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
         terminal
-            .draw(|frame| draw(frame, state, -(state.trim as i16), None))
+            .draw(|frame| {
+                draw(
+                    frame,
+                    source,
+                    &state,
+                    state.trim.map(|trim| -(trim as i16)),
+                    None,
+                )
+            })
             .expect("test frame should render");
         terminal
             .backend()
@@ -297,22 +405,48 @@ mod tests {
     }
 
     #[test]
+    fn command_legend_fits_the_footer_at_responsive_widths() {
+        for width in [34, 43, 56, 65, 86, 100] {
+            let lines = command_legend(width);
+            assert!(!lines.is_empty());
+            for line in lines {
+                let line_width = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.chars().count())
+                    .sum::<usize>();
+                assert!(line_width <= usize::from(width - 2));
+            }
+        }
+        assert_eq!(command_legend(34).len(), 3);
+    }
+
+    #[test]
+    fn medium_width_layout_shows_the_complete_command_legend() {
+        let text = rendered_text(65, 24, OutputSource::Monitor, OutputState::default());
+        for control in [
+            "←/→ choix",
+            "↑/↓ vol",
+            "Maj±3dB",
+            "m mute",
+            "o mono",
+            "q sortir",
+        ] {
+            assert!(text.contains(control), "missing legend item: {control}");
+        }
+    }
+
+    #[test]
     fn tall_terminal_uses_a_centered_compact_app_panel() {
         let backend = TestBackend::new(100, 30);
         let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
+        let state = OutputState {
+            trim: Some(59),
+            muted: Some(false),
+            mono: Some(true),
+        };
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    ControlState {
-                        trim: 59,
-                        muted: Some(false),
-                        mono: Some(true),
-                    },
-                    -59,
-                    None,
-                )
-            })
+            .draw(|frame| draw(frame, OutputSource::Monitor, &state, Some(-59), None))
             .expect("test frame should render");
 
         let buffer = terminal.backend().buffer();
@@ -328,26 +462,19 @@ mod tests {
                 })
                 .expect("expected text should be visible")
         };
-        let header_row = row_with("828 REMOTE");
-        let knob_row = row_with("plus fort");
-        let footer_row = row_with("COMMANDES");
-
-        assert_eq!(header_row, 6);
-        assert_eq!(knob_row, 9);
-        assert_eq!(footer_row, 21);
+        assert_eq!(row_with("828 REMOTE"), 6);
+        assert_eq!(row_with("plus fort"), 9);
+        assert_eq!(row_with("COMMANDES"), 21);
     }
 
     #[test]
-    fn wide_layout_shows_db_readout_and_both_switches() {
-        let text = rendered_text(
-            100,
-            30,
-            ControlState {
-                trim: 59,
-                muted: Some(true),
-                mono: Some(false),
-            },
-        );
+    fn wide_monitor_layout_shows_db_and_both_switches() {
+        let state = OutputState {
+            trim: Some(59),
+            muted: Some(true),
+            mono: Some(false),
+        };
+        let text = rendered_text(100, 30, OutputSource::Monitor, state);
         assert!(text.contains("-59 dB"));
         assert!(text.contains("MUTE"));
         assert!(text.contains("ON"));
@@ -359,53 +486,51 @@ mod tests {
     }
 
     #[test]
-    fn narrow_layout_preserves_unknown_switch_state() {
-        let text = rendered_text(
-            56,
-            20,
-            ControlState {
-                trim: 59,
-                muted: None,
-                mono: Some(false),
-            },
-        );
-        assert!(text.contains("-59 dB"));
+    fn headphones_panel_scopes_state_and_marks_mono_unavailable() {
+        let state = OutputState {
+            trim: Some(32),
+            muted: Some(false),
+            mono: None,
+        };
+        let text = rendered_text(56, 20, OutputSource::Headphones1, state);
+        assert!(text.contains("HEADPHONES #1"));
+        assert!(text.contains("-32 dB"));
+        assert!(text.contains("MUTE"));
+        assert!(text.contains("OFF"));
+        assert!(text.contains("MONO"));
+        assert!(text.contains("N/A"));
+        assert!(!text.contains("MONO ?"));
+    }
+
+    #[test]
+    fn unknown_headphones_trim_shows_pending_state() {
+        let text = rendered_text(56, 20, OutputSource::Headphones1, OutputState::default());
+        assert!(text.contains("— dB"));
+        assert!(text.contains("en attente de CueMix"));
         assert!(text.contains("MUTE"));
         assert!(text.contains("?"));
-        assert!(text.contains("OFF"));
-        assert!(!text.contains("MUTE ?"));
-        assert!(!text.contains("MONO OFF"));
     }
 
     #[test]
     fn short_terminal_uses_the_compact_vertical_layout() {
-        let text = rendered_text(
-            90,
-            16,
-            ControlState {
-                trim: 20,
-                muted: Some(false),
-                mono: Some(true),
-            },
-        );
+        let state = OutputState {
+            trim: Some(20),
+            muted: Some(false),
+            mono: Some(true),
+        };
+        let text = rendered_text(90, 16, OutputSource::Monitor, state);
+        assert!(text.contains("MONITOR"));
         assert!(text.contains("-20 dB"));
         assert!(text.contains("MUTE"));
-        assert!(text.contains("MONO"));
     }
 
     #[test]
     fn very_small_terminal_uses_a_compact_readout() {
-        let text = rendered_text(
-            30,
-            8,
-            ControlState {
-                trim: 100,
-                muted: None,
-                mono: None,
-            },
-        );
-        assert!(text.contains("-100 dB"));
+        let state = OutputState::default();
+        let text = rendered_text(30, 8, OutputSource::Headphones1, state);
+        assert!(text.contains("HEADPHONES #1"));
+        assert!(text.contains("— dB"));
         assert!(text.contains("MUTE ?"));
-        assert!(text.contains("MONO ?"));
+        assert!(text.contains("MONO N/A"));
     }
 }

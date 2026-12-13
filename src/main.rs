@@ -3,7 +3,8 @@ mod protocol;
 mod ui;
 
 use command::{
-    Command as _, ControlAction, ControlCommand, ControlState, Direction, MAX_MONITOR_TRIM,
+    Command as _, ControlAction, ControlCommand, ControlState, Direction, MAX_OUTPUT_TRIM,
+    OutputSource,
 };
 use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::{Sink, SinkExt, StreamExt};
@@ -24,33 +25,38 @@ const HOLD_TICKER_INTERVAL: Duration = Duration::from_millis(25);
 const KEY_REPEAT_TIMEOUT: Duration = Duration::from_millis(250);
 const INITIAL_REPEAT_DELAY: Duration = Duration::from_millis(750);
 
-fn decode_key(code: KeyCode, modifiers: KeyModifiers) -> Option<KeyInput> {
+fn decode_key(code: KeyCode, modifiers: KeyModifiers, source: OutputSource) -> Option<KeyInput> {
     match code {
-        KeyCode::Up => Some(KeyInput::Command(ControlCommand::AdjustMonitor(
-            Direction::Louder,
-            if modifiers.contains(KeyModifiers::SHIFT) {
+        KeyCode::Left => Some(KeyInput::SelectSource(source.next())),
+        KeyCode::Right => Some(KeyInput::SelectSource(source.next())),
+        KeyCode::Up => Some(KeyInput::Command(ControlCommand::AdjustVolume {
+            source,
+            direction: Direction::Louder,
+            step: if modifiers.contains(KeyModifiers::SHIFT) {
                 3
             } else {
                 1
             },
-        ))),
-        KeyCode::Down => Some(KeyInput::Command(ControlCommand::AdjustMonitor(
-            Direction::Quieter,
-            if modifiers.contains(KeyModifiers::SHIFT) {
+        })),
+        KeyCode::Down => Some(KeyInput::Command(ControlCommand::AdjustVolume {
+            source,
+            direction: Direction::Quieter,
+            step: if modifiers.contains(KeyModifiers::SHIFT) {
                 3
             } else {
                 1
             },
-        ))),
-        KeyCode::Char('m' | 'M') => Some(KeyInput::Command(ControlCommand::ToggleMute)),
-        KeyCode::Char('o' | 'O') => Some(KeyInput::Command(ControlCommand::ToggleMono)),
+        })),
+        KeyCode::Char('m' | 'M') => Some(KeyInput::Command(ControlCommand::ToggleMute(source))),
+        KeyCode::Char('o' | 'O') => Some(KeyInput::Command(ControlCommand::ToggleMono(source))),
         KeyCode::Char('q') | KeyCode::Esc => Some(KeyInput::Quit),
         _ => None,
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyInput {
     Command(ControlCommand),
+    SelectSource(OutputSource),
     Quit,
 }
 
@@ -72,6 +78,7 @@ enum Mode {
 
 #[derive(Clone, Copy)]
 struct HeldArrow {
+    source: OutputSource,
     direction: Direction,
     started_at: Instant,
     last_event_at: Instant,
@@ -80,8 +87,9 @@ struct HeldArrow {
 }
 
 impl HeldArrow {
-    fn new(direction: Direction, now: Instant) -> Self {
+    fn new(source: OutputSource, direction: Direction, now: Instant) -> Self {
         Self {
+            source,
             direction,
             started_at: now,
             last_event_at: now,
@@ -140,24 +148,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
             "--port" => port = args.next().ok_or("valeur manquante pour --port")?.parse()?,
             "--serial" => serial = args.next().ok_or("valeur manquante pour --serial")?,
             "up" => {
-                mode = Some(Mode::Command(ControlCommand::AdjustMonitor(
-                    Direction::Louder,
-                    1,
-                )))
+                mode = Some(Mode::Command(ControlCommand::AdjustVolume {
+                    source: OutputSource::Monitor,
+                    direction: Direction::Louder,
+                    step: 1,
+                }))
             }
             "down" => {
-                mode = Some(Mode::Command(ControlCommand::AdjustMonitor(
-                    Direction::Quieter,
-                    1,
+                mode = Some(Mode::Command(ControlCommand::AdjustVolume {
+                    source: OutputSource::Monitor,
+                    direction: Direction::Quieter,
+                    step: 1,
+                }))
+            }
+            "mute" => {
+                mode = Some(Mode::Command(ControlCommand::SetMute {
+                    source: OutputSource::Monitor,
+                    muted: true,
+                }))
+            }
+            "unmute" => {
+                mode = Some(Mode::Command(ControlCommand::SetMute {
+                    source: OutputSource::Monitor,
+                    muted: false,
+                }))
+            }
+            "toggle-mono" => {
+                mode = Some(Mode::Command(ControlCommand::ToggleMono(
+                    OutputSource::Monitor,
                 )))
             }
-            "mute" => mode = Some(Mode::Command(ControlCommand::SetMute(true))),
-            "unmute" => mode = Some(Mode::Command(ControlCommand::SetMute(false))),
-            "toggle-mono" => mode = Some(Mode::Command(ControlCommand::ToggleMono)),
             "interactive" => mode = Some(Mode::Interactive),
             "--help" | "-h" => {
                 println!(
-                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. ↑/↓: ±1 dB; Shift+↑/↓: ±3 dB; m toggles mute; o toggles monitor mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                 );
                 return Ok(());
             }
@@ -175,58 +199,67 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
     println!("Connexion à CueMix 5 : {url}");
     let (mut socket, _) = connect_async(&url).await?;
-    println!("Connecté. Attente de l’état MONITOR (timeout 10 s)…");
-    let mut state = ControlState {
-        trim: 0,
-        muted: None,
-        mono: None,
-    };
-    state.trim = timeout(Duration::from_secs(10), async {
-        loop {
-            match socket.next().await {
-                Some(Ok(Message::Binary(data))) => match decode_event(&data) {
-                    Some(DeviceEvent::MonitorTrim(value)) if value <= MAX_MONITOR_TRIM => {
-                        break Ok(value);
-                    }
-                    Some(DeviceEvent::MonitorTrim(value)) => {
-                        break Err(format!("valeur MONITOR inattendue : {value}"));
-                    }
-                    Some(DeviceEvent::MonitorMono(value)) => update_switch(&mut state.mono, value),
-                    Some(DeviceEvent::MonitorMute(value)) => update_switch(&mut state.muted, value),
-                    _ => {}
-                },
-                Some(Ok(Message::Ping(data))) => {
-                    if let Err(e) = socket.send(Message::Pong(data)).await {
-                        break Err(e.to_string());
-                    }
-                }
-                Some(Ok(Message::Close(frame))) => {
-                    break Err(format!("CueMix a fermé la connexion : {frame:?}"));
-                }
-                Some(Ok(_)) => {}
-                Some(Err(e)) => break Err(e.to_string()),
-                None => break Err("connexion WebSocket fermée".to_owned()),
-            }
-        }
-    })
-    .await
-    .map_err(
-        |_| "aucun état MONITOR reçu en 10 secondes; vérifiez CueMix 5 et l’adresse WebSocket",
-    )??;
-    if state.muted.is_none() || state.mono.is_none() {
-        let _ = timeout(Duration::from_millis(300), async {
+    let mut state = ControlState::default();
+    if let Some(source) = required_initial_volume(mode) {
+        println!(
+            "Connecté. Attente du volume {} (timeout 10 s)…",
+            source.label()
+        );
+        timeout(Duration::from_secs(10), async {
             loop {
-                if state.muted.is_some() && state.mono.is_some() {
+                match socket.next().await {
+                    Some(Ok(Message::Binary(data))) => {
+                        if let Some(event) = decode_event(&data) {
+                            if let DeviceEvent::MonitorTrim(value) = event
+                                && value > MAX_OUTPUT_TRIM
+                            {
+                                break Err(format!("valeur MONITOR inattendue : {value}"));
+                            }
+                            apply_event(&mut state, event);
+                        }
+                        if state.output(source).trim.is_some() {
+                            break Ok(());
+                        }
+                    }
+                    Some(Ok(Message::Ping(data))) => {
+                        if let Err(e) = socket.send(Message::Pong(data)).await {
+                            break Err(e.to_string());
+                        }
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        break Err(format!("CueMix a fermé la connexion : {frame:?}"));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => break Err(e.to_string()),
+                    None => break Err("connexion WebSocket fermée".to_owned()),
+                }
+            }
+        })
+        .await
+        .map_err(|_| {
+            format!(
+                "aucun état de volume {} reçu en 10 secondes; vérifiez CueMix 5 et l’adresse WebSocket",
+                source.label()
+            )
+        })??;
+    } else {
+        println!("Connecté à CueMix 5.");
+    }
+
+    if needs_additional_initial_state(mode, &state) {
+        let _ = timeout(Duration::from_millis(400), async {
+            loop {
+                if !needs_additional_initial_state(mode, &state) {
                     break;
                 }
                 match socket.next().await {
-                    Some(Ok(Message::Binary(data))) => match decode_event(&data) {
-                        Some(DeviceEvent::MonitorMono(v)) => update_switch(&mut state.mono, v),
-                        Some(DeviceEvent::MonitorMute(v)) => update_switch(&mut state.muted, v),
-                        _ => {}
-                    },
-                    Some(Ok(Message::Ping(d))) => {
-                        if socket.send(Message::Pong(d)).await.is_err() {
+                    Some(Ok(Message::Binary(data))) => {
+                        if let Some(event) = decode_event(&data) {
+                            apply_event(&mut state, event);
+                        }
+                    }
+                    Some(Ok(Message::Ping(data))) => {
+                        if socket.send(Message::Pong(data)).await.is_err() {
                             break;
                         }
                     }
@@ -243,10 +276,52 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     Ok(())
 }
+fn required_initial_volume(mode: Mode) -> Option<OutputSource> {
+    match mode {
+        Mode::Interactive => Some(OutputSource::Monitor),
+        Mode::Command(ControlCommand::AdjustVolume { source, .. }) => Some(source),
+        Mode::Command(_) => None,
+    }
+}
+
+fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
+    match mode {
+        Mode::Interactive => {
+            state.monitor.muted.is_none()
+                || state.monitor.mono.is_none()
+                || state.headphones1.trim.is_none()
+                || state.headphones1.muted.is_none()
+        }
+        Mode::Command(ControlCommand::AdjustVolume { source, .. }) => {
+            state.output(source).trim.is_none()
+        }
+        Mode::Command(ControlCommand::ToggleMute(source)) => state.output(source).muted.is_none(),
+        Mode::Command(ControlCommand::ToggleMono(source)) => {
+            source.supports_mono() && state.output(source).mono.is_none()
+        }
+        Mode::Command(ControlCommand::SetMute { .. }) => false,
+    }
+}
+
 fn update_switch(state: &mut Option<bool>, value: u8) {
     match value {
         0 => *state = Some(false),
         1 => *state = Some(true),
+        _ => {}
+    }
+}
+
+fn apply_event(state: &mut ControlState, event: DeviceEvent) {
+    match event {
+        DeviceEvent::MonitorTrim(value) if value <= MAX_OUTPUT_TRIM => {
+            state.monitor.trim = Some(value)
+        }
+        DeviceEvent::MonitorMono(value) => update_switch(&mut state.monitor.mono, value),
+        DeviceEvent::MonitorMute(value) => update_switch(&mut state.monitor.muted, value),
+        DeviceEvent::Headphones1Trim(value) if value <= MAX_OUTPUT_TRIM => {
+            state.headphones1.trim = Some(value)
+        }
+        DeviceEvent::Headphones1Mute(value) => update_switch(&mut state.headphones1.muted, value),
         _ => {}
     }
 }
@@ -262,9 +337,9 @@ where
 {
     let action = command.apply(state)?;
     if let Some(action) = action {
-        socket
-            .send(Message::Binary(encode_action(action).into()))
-            .await?;
+        for frame in encode_action(action)? {
+            socket.send(Message::Binary(frame.into())).await?;
+        }
     }
     Ok(action)
 }
@@ -277,37 +352,71 @@ async fn run_one_shot<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let previous_trim = state.trim;
+    let source = command_source(command);
+    let previous_trim = state.output(source).trim.unwrap_or_default();
     let Some(action) = send_command(&mut socket, &mut state, command).await? else {
-        println!(
-            "Limite atteinte (trim {}/100), aucune commande envoyée.",
-            state.trim
-        );
+        let trim = state.output(source).trim.unwrap_or_default();
+        println!("Limite atteinte (trim {trim}/100), aucune commande envoyée.");
         return Ok(());
     };
 
-    let ControlAction::SetMonitorTrim(target) = action else {
+    let ControlAction::SetVolume {
+        source,
+        trim: target,
+    } = action
+    else {
         let status = match action {
-            ControlAction::SetMute(true) => "Mute ON",
-            ControlAction::SetMute(false) => "Mute OFF",
-            ControlAction::SetMono(true) => "Monitor mono ON",
-            ControlAction::SetMono(false) => "Monitor mono OFF",
-            ControlAction::SetMonitorTrim(_) => unreachable!(),
+            ControlAction::SetMute { source, muted } => {
+                format!(
+                    "{} mute {}",
+                    source.label(),
+                    if muted { "ON" } else { "OFF" }
+                )
+            }
+            ControlAction::SetMono { source, mono } => {
+                format!(
+                    "{} mono {}",
+                    source.label(),
+                    if mono { "ON" } else { "OFF" }
+                )
+            }
+            ControlAction::SetVolume { .. } => unreachable!(),
         };
         println!("Commande envoyée : {status}.");
         return Ok(());
     };
 
     let (mut sink, mut stream) = socket.split();
-    println!("Commande envoyée : trim {previous_trim} → {target}/100.");
+    println!(
+        "Commande envoyée : {} trim {previous_trim} → {target}/100.",
+        source.label()
+    );
     let confirmation = timeout(Duration::from_secs(2), async {
         while let Some(message) = stream.next().await {
             match message? {
                 Message::Binary(data) => {
-                    if let Some(DeviceEvent::MonitorTrim(value)) = decode_event(&data) {
-                        return Ok::<Option<u8>, tokio_tungstenite::tungstenite::Error>(Some(
-                            value,
-                        ));
+                    if let Some(event) = decode_event(&data) {
+                        let value = match (source, event) {
+                            (OutputSource::Monitor, DeviceEvent::MonitorTrim(value))
+                                if value <= MAX_OUTPUT_TRIM =>
+                            {
+                                Some(value)
+                            }
+                            (OutputSource::Headphones1, DeviceEvent::Headphones1Trim(value))
+                                if value <= MAX_OUTPUT_TRIM =>
+                            {
+                                Some(value)
+                            }
+                            _ => None,
+                        };
+                        if let Some(value) = value
+                            && value <= MAX_OUTPUT_TRIM
+                            && value == target
+                        {
+                            return Ok::<Option<u8>, tokio_tungstenite::tungstenite::Error>(Some(
+                                value,
+                            ));
+                        }
                     }
                 }
                 Message::Ping(data) => sink.send(Message::Pong(data)).await?,
@@ -319,7 +428,11 @@ where
     })
     .await;
     match confirmation {
-        Ok(Ok(Some(value))) => println!("Monitor : {} dB (trim {value}/100).", trim_to_db(value)),
+        Ok(Ok(Some(value))) => println!(
+            "{} : {} dB (trim {value}/100).",
+            source.label(),
+            trim_to_db(value)
+        ),
         Ok(Ok(None)) | Err(_) => {
             println!("Pas de confirmation reçue (commande envoyée tout de même).")
         }
@@ -342,9 +455,10 @@ where
     let mut hold_ticker = interval(HOLD_TICKER_INTERVAL);
     hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     hold_ticker.tick().await;
+    let mut selected_source = OutputSource::Monitor;
     let mut held_arrow: Option<HeldArrow> = None;
     let mut notice: Option<(String, Instant)> = None;
-    draw_tui(&mut terminal, state, None)?;
+    draw_tui(&mut terminal, &state, selected_source, None)?;
 
     loop {
         tokio::select! {
@@ -364,7 +478,8 @@ where
                                     .filter(|_| key.modifiers == KeyModifiers::NONE);
                                 if let Some(direction) = plain_arrow {
                                     let is_repeat = held_arrow.is_some_and(|held| {
-                                        held.direction == direction
+                                        held.source == selected_source
+                                            && held.direction == direction
                                             && (key.kind == KeyEventKind::Repeat
                                                 || if held.saw_repeat {
                                                     now.saturating_duration_since(held.last_event_at)
@@ -379,35 +494,46 @@ where
                                             held.observe_repeat(now);
                                         }
                                     } else {
-                                        notice = None;
-                                        held_arrow = Some(HeldArrow::new(direction, now));
-                                        send_command(
-                                            &mut sink,
-                                            &mut state,
-                                            ControlCommand::AdjustMonitor(direction, 1),
-                                        )
-                                        .await?;
-                                        draw_tui(&mut terminal, state, None)?;
+                                        let command = ControlCommand::AdjustVolume {
+                                            source: selected_source,
+                                            direction,
+                                            step: 1,
+                                        };
+                                        if let Some(message) = command_notice(&state, command) {
+                                            held_arrow = None;
+                                            notice = Some((message, now + Duration::from_secs(2)));
+                                        } else {
+                                            notice = None;
+                                            held_arrow = Some(HeldArrow::new(selected_source, direction, now));
+                                            send_command(&mut sink, &mut state, command).await?;
+                                        }
+                                        draw_tui(
+                                            &mut terminal,
+                                            &state,
+                                            selected_source,
+                                            notice.as_ref().map(|(message, _)| message.as_str()),
+                                        )?;
                                     }
                                 } else if key.kind == KeyEventKind::Press {
                                     held_arrow = None;
-                                    match decode_key(key.code, key.modifiers) {
+                                    match decode_key(key.code, key.modifiers, selected_source) {
                                         Some(KeyInput::Quit) => break,
+                                        Some(KeyInput::SelectSource(source)) => {
+                                            selected_source = source;
+                                            notice = None;
+                                            draw_tui(&mut terminal, &state, selected_source, None)?;
+                                        }
                                         Some(KeyInput::Command(command)) => {
-                                            let unknown_state_notice = match command {
-                                                ControlCommand::ToggleMute if state.muted.is_none() => Some("Mute inconnu : changez le mute dans CueMix."),
-                                                ControlCommand::ToggleMono if state.mono.is_none() => Some("MONO inconnu : changez le réglage dans CueMix."),
-                                                _ => None,
-                                            };
-                                            if let Some(message) = unknown_state_notice {
-                                                notice = Some((message.to_owned(), now + Duration::from_secs(2)));
+                                            if let Some(message) = command_notice(&state, command) {
+                                                notice = Some((message, now + Duration::from_secs(2)));
                                             } else {
                                                 notice = None;
                                                 send_command(&mut sink, &mut state, command).await?;
                                             }
                                             draw_tui(
                                                 &mut terminal,
-                                                state,
+                                                &state,
+                                                selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
                                             )?;
                                         }
@@ -420,7 +546,8 @@ where
                     Some(Ok(TerminalEvent::Resize(_, _))) => {
                         draw_tui(
                             &mut terminal,
-                            state,
+                            &state,
+                            selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
                         )?;
                     }
@@ -432,15 +559,13 @@ where
             message = stream.next() => {
                 match message {
                     Some(Ok(Message::Binary(data))) => {
-                        match decode_event(&data) {
-                            Some(DeviceEvent::MonitorTrim(value)) if value <= MAX_MONITOR_TRIM => state.trim = value,
-                            Some(DeviceEvent::MonitorMono(value)) => update_switch(&mut state.mono, value),
-                            Some(DeviceEvent::MonitorMute(value)) => update_switch(&mut state.muted, value),
-                            _ => {}
+                        if let Some(event) = decode_event(&data) {
+                            apply_event(&mut state, event);
                         }
                         draw_tui(
                             &mut terminal,
-                            state,
+                            &state,
+                            selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
                         )?;
                     }
@@ -469,7 +594,11 @@ where
                         let held_for = now.saturating_duration_since(held.started_at);
                         let step = hold_step(held_for);
                         held.next_tick_at = now + HOLD_REPEAT_INTERVAL;
-                        Some(ControlCommand::AdjustMonitor(held.direction, step))
+                        Some(ControlCommand::AdjustVolume {
+                            source: held.source,
+                            direction: held.direction,
+                            step,
+                        })
                     } else {
                         None
                     }
@@ -481,7 +610,8 @@ where
                 if redraw {
                     draw_tui(
                         &mut terminal,
-                        state,
+                        &state,
+                        selected_source,
                         notice.as_ref().map(|(message, _)| message.as_str()),
                     )?;
                 }
@@ -492,12 +622,45 @@ where
     let _ = sink.close().await;
     Ok(())
 }
+
+fn command_source(command: ControlCommand) -> OutputSource {
+    match command {
+        ControlCommand::AdjustVolume { source, .. }
+        | ControlCommand::SetMute { source, .. }
+        | ControlCommand::ToggleMute(source)
+        | ControlCommand::ToggleMono(source) => source,
+    }
+}
+
+fn command_notice(state: &ControlState, command: ControlCommand) -> Option<String> {
+    match command {
+        ControlCommand::AdjustVolume { source, .. } if state.output(source).trim.is_none() => Some(
+            format!("Volume {} inconnu : attente CueMix.", source.label()),
+        ),
+        ControlCommand::ToggleMute(source) if state.output(source).muted.is_none() => Some(
+            format!("Mute {} inconnu : attendez l’état CueMix.", source.label()),
+        ),
+        ControlCommand::ToggleMono(source) if !source.supports_mono() => Some(format!(
+            "Mono non disponible pour {} : paramètre CueMix non identifié.",
+            source.label()
+        )),
+        ControlCommand::ToggleMono(source) if state.output(source).mono.is_none() => Some(format!(
+            "Mono {} inconnu : attendez l’état CueMix.",
+            source.label()
+        )),
+        _ => None,
+    }
+}
+
 fn draw_tui(
     terminal: &mut ratatui::DefaultTerminal,
-    state: ControlState,
+    state: &ControlState,
+    source: OutputSource,
     notice: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
-    terminal.draw(|frame| ui::draw(frame, state, trim_to_db(state.trim), notice))?;
+    let output = state.output(source);
+    let db = output.trim.map(trim_to_db);
+    terminal.draw(|frame| ui::draw(frame, source, output, db, notice))?;
     Ok(())
 }
 
@@ -507,13 +670,63 @@ mod tests {
     #[test]
     fn held_arrow_expires_after_keyboard_repeat_stops() {
         let started_at = Instant::now();
-        let mut held = HeldArrow::new(Direction::Louder, started_at);
+        let mut held = HeldArrow::new(OutputSource::Monitor, Direction::Louder, started_at);
         assert!(held.is_active(started_at + INITIAL_REPEAT_DELAY));
         assert!(!held.is_active(started_at + INITIAL_REPEAT_DELAY + Duration::from_millis(1)));
 
         held.observe_repeat(started_at + Duration::from_millis(300));
         assert!(held.is_active(started_at + Duration::from_millis(500)));
         assert!(!held.is_active(started_at + Duration::from_millis(600)));
+    }
+
+    #[test]
+    fn initial_state_waits_only_for_the_mode_required_output_data() {
+        let empty = ControlState::default();
+        assert_eq!(
+            required_initial_volume(Mode::Interactive),
+            Some(OutputSource::Monitor)
+        );
+        assert_eq!(
+            required_initial_volume(Mode::Command(ControlCommand::AdjustVolume {
+                source: OutputSource::Headphones1,
+                direction: Direction::Louder,
+                step: 1,
+            })),
+            Some(OutputSource::Headphones1)
+        );
+        assert_eq!(
+            required_initial_volume(Mode::Command(ControlCommand::SetMute {
+                source: OutputSource::Monitor,
+                muted: true,
+            })),
+            None
+        );
+        assert!(!needs_additional_initial_state(
+            Mode::Command(ControlCommand::SetMute {
+                source: OutputSource::Monitor,
+                muted: true,
+            }),
+            &empty
+        ));
+        assert!(needs_additional_initial_state(
+            Mode::Command(ControlCommand::ToggleMono(OutputSource::Monitor)),
+            &empty
+        ));
+        assert!(needs_additional_initial_state(Mode::Interactive, &empty));
+    }
+
+    #[test]
+    fn events_update_only_the_matching_output_state() {
+        let mut state = ControlState::default();
+        apply_event(&mut state, DeviceEvent::MonitorTrim(57));
+        apply_event(&mut state, DeviceEvent::MonitorMute(1));
+        apply_event(&mut state, DeviceEvent::Headphones1Trim(31));
+        apply_event(&mut state, DeviceEvent::Headphones1Mute(0));
+
+        assert_eq!(state.monitor.trim, Some(57));
+        assert_eq!(state.monitor.muted, Some(true));
+        assert_eq!(state.headphones1.trim, Some(31));
+        assert_eq!(state.headphones1.muted, Some(false));
     }
 
     #[test]
@@ -530,22 +743,38 @@ mod tests {
     #[test]
     fn key_mapping_produces_shared_commands() {
         assert!(matches!(
-            decode_key(KeyCode::Up, KeyModifiers::SHIFT),
-            Some(KeyInput::Command(ControlCommand::AdjustMonitor(
-                Direction::Louder,
-                3
-            )))
+            decode_key(KeyCode::Up, KeyModifiers::SHIFT, OutputSource::Monitor),
+            Some(KeyInput::Command(ControlCommand::AdjustVolume {
+                source: OutputSource::Monitor,
+                direction: Direction::Louder,
+                step: 3,
+            }))
         ));
         assert!(matches!(
-            decode_key(KeyCode::Down, KeyModifiers::NONE),
-            Some(KeyInput::Command(ControlCommand::AdjustMonitor(
-                Direction::Quieter,
-                1
-            )))
+            decode_key(KeyCode::Down, KeyModifiers::NONE, OutputSource::Headphones1),
+            Some(KeyInput::Command(ControlCommand::AdjustVolume {
+                source: OutputSource::Headphones1,
+                direction: Direction::Quieter,
+                step: 1,
+            }))
         ));
         assert!(matches!(
-            decode_key(KeyCode::Char('m'), KeyModifiers::NONE),
-            Some(KeyInput::Command(ControlCommand::ToggleMute))
+            decode_key(
+                KeyCode::Char('m'),
+                KeyModifiers::NONE,
+                OutputSource::Headphones1
+            ),
+            Some(KeyInput::Command(ControlCommand::ToggleMute(
+                OutputSource::Headphones1
+            )))
         ));
+        assert_eq!(
+            decode_key(KeyCode::Right, KeyModifiers::NONE, OutputSource::Monitor),
+            Some(KeyInput::SelectSource(OutputSource::Headphones1))
+        );
+        assert_eq!(
+            decode_key(KeyCode::Left, KeyModifiers::NONE, OutputSource::Headphones1),
+            Some(KeyInput::SelectSource(OutputSource::Monitor))
+        );
     }
 }
