@@ -1,0 +1,470 @@
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Locale {
+    En,
+    Fr,
+    Es,
+    De,
+}
+
+impl Locale {
+    pub fn from_tag(tag: &str) -> Self {
+        let language = tag
+            .split(['_', '-', '.', '@'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match language.as_str() {
+            "fr" => Self::Fr,
+            "es" => Self::Es,
+            "de" => Self::De,
+            _ => Self::En,
+        }
+    }
+    pub fn detect_from(all: Option<&str>, messages: Option<&str>, lang: Option<&str>) -> Self {
+        all.filter(|v| !v.is_empty())
+            .or_else(|| messages.filter(|v| !v.is_empty()))
+            .or_else(|| lang.filter(|v| !v.is_empty()))
+            .map(Self::from_tag)
+            .unwrap_or(Self::En)
+    }
+    pub fn config_path(home: Option<&Path>) -> Option<PathBuf> {
+        home.map(|p| p.join(".config").join("remote-28.toml"))
+    }
+    pub fn ensure_config_at(path: &Path) -> io::Result<()> {
+        let parent = path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent")
+        })?;
+        fs::create_dir_all(parent)?;
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        file.write_all(
+            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n",
+        )
+    }
+    pub fn ensure_config_file() -> io::Result<()> {
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        if let Some(path) = Self::config_path(home.as_deref()) {
+            Self::ensure_config_at(&path)?;
+        }
+        Ok(())
+    }
+    pub fn from_config(contents: &str) -> Option<Self> {
+        for line in contents.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            if key.trim() == "language" {
+                let value = value.split('#').next()?.trim().trim_matches(['"', '\'']);
+                return match value.to_ascii_lowercase().as_str() {
+                    "fr" => Some(Self::Fr),
+                    "en" => Some(Self::En),
+                    "es" => Some(Self::Es),
+                    "de" => Some(Self::De),
+                    _ => None,
+                };
+            }
+        }
+        None
+    }
+    pub fn current() -> Self {
+        static CURRENT: std::sync::OnceLock<Locale> = std::sync::OnceLock::new();
+        *CURRENT.get_or_init(|| {
+            let autodetect = Self::detect_from(
+                env::var("LC_ALL").ok().as_deref(),
+                env::var("LC_MESSAGES").ok().as_deref(),
+                env::var("LANG").ok().as_deref(),
+            );
+            let path = Self::config_path(env::var_os("HOME").as_deref().map(Path::new));
+            path.and_then(|p| fs::read_to_string(p).ok())
+                .and_then(|s| Self::from_config(&s))
+                .unwrap_or(autodetect)
+        })
+    }
+    pub fn text(self, key: &'static str) -> &'static str {
+        let index = match self {
+            Self::En => 0,
+            Self::Fr => 1,
+            Self::Es => 2,
+            Self::De => 3,
+        };
+        let entries: &[(&str, [&str; 4])] = &[
+            (
+                "CONNECTING",
+                [
+                    "Connecting to CueMix 5: {URL}",
+                    "Connexion à CueMix 5 : {URL}",
+                    "Conectando a CueMix 5: {URL}",
+                    "Verbindung zu CueMix 5: {URL}",
+                ],
+            ),
+            (
+                "CONNECTED",
+                [
+                    "Connected to CueMix 5.",
+                    "Connecté à CueMix 5.",
+                    "Conectado a CueMix 5.",
+                    "Mit CueMix 5 verbunden.",
+                ],
+            ),
+            (
+                "WAITING_VOLUME",
+                [
+                    "Connected. Waiting for volume {SOURCE} (timeout 10 s)…",
+                    "Connecté. Attente du volume {SOURCE} (délai de 10 s)…",
+                    "Conectado. Esperando el volumen de {SOURCE} (tiempo límite: 10 s)…",
+                    "Verbunden. Warte auf Lautstärke von {SOURCE} (Zeitlimit 10 s)…",
+                ],
+            ),
+            (
+                "TIMEOUT_VOLUME",
+                [
+                    "No volume state received for {SOURCE} in 10 seconds; check CueMix 5 and the WebSocket address",
+                    "Aucun état de volume reçu pour {SOURCE} en 10 secondes ; vérifiez CueMix 5 et l’adresse WebSocket",
+                    "No se recibió el estado del volumen de {SOURCE} en 10 segundos; compruebe CueMix 5 y la dirección WebSocket",
+                    "Innerhalb von 10 Sekunden kein Lautstärkestatus für {SOURCE} empfangen; prüfen Sie CueMix 5 und die WebSocket-Adresse",
+                ],
+            ),
+            (
+                "TRACE_RAW",
+                [
+                    "Listening for WebSocket frames; press Ctrl+C to stop.",
+                    "Capture des trames WebSocket ; Ctrl+C pour arrêter.",
+                    "Capturando tramas WebSocket; Ctrl+C para detener.",
+                    "WebSocket-Frames werden empfangen; Strg+C zum Beenden.",
+                ],
+            ),
+            (
+                "RX_BINARY",
+                [
+                    "RX BINARY",
+                    "RÉCEPTION BINAIRE",
+                    "RECEPCIÓN BINARIA",
+                    "EMPFANG BINÄR",
+                ],
+            ),
+            (
+                "RX_TEXT",
+                [
+                    "RX TEXT",
+                    "RÉCEPTION TEXTE",
+                    "RECEPCIÓN DE TEXTO",
+                    "EMPFANG TEXT",
+                ],
+            ),
+            ("RX_EVENT", ["RX EVENT", "ÉVÉNEMENT", "EVENTO", "EREIGNIS"]),
+            (
+                "UNKNOWN_PARAM",
+                [
+                    "UNKNOWN PARAMETER",
+                    "PARAMÈTRE INCONNU",
+                    "PARÁMETRO DESCONOCIDO",
+                    "UNBEKANNTER PARAMETER",
+                ],
+            ),
+            ("MUTE_LABEL", ["MUTE", "MUET", "SILENCIO", "STUMM"]),
+            (
+                "VOLUME_LABEL",
+                ["VOLUME", "VOLUME", "VOLUMEN", "LAUTSTÄRKE"],
+            ),
+            ("POSSIBLE", ["POSSIBLE", "POSSIBLE", "POSIBLE", "MÖGLICHER"]),
+            (
+                "UNKNOWN_ARG",
+                [
+                    "unknown argument: {ARG}; use --help for help",
+                    "argument inconnu : {ARG} ; utilisez --help pour l’aide",
+                    "argumento desconocido: {ARG}; use --help para obtener ayuda",
+                    "unbekanntes Argument: {ARG}; verwenden Sie --help für Hilfe",
+                ],
+            ),
+            (
+                "MISSING_OPTION",
+                [
+                    "missing value for {OPTION}",
+                    "valeur manquante pour {OPTION}",
+                    "falta un valor para {OPTION}",
+                    "Wert für {OPTION} fehlt",
+                ],
+            ),
+            (
+                "BAD_HOST_SERIAL",
+                [
+                    "host and serial number must be set without slashes",
+                    "l’hôte et le numéro de série doivent être renseignés sans barre oblique",
+                    "el host y el número de serie no deben contener barras",
+                    "Host und Seriennummer müssen ohne Schrägstriche angegeben werden",
+                ],
+            ),
+            (
+                "TRACE_EVENTS",
+                [
+                    "Listening for five-byte parameter-event candidates; press Ctrl+C to stop.",
+                    "Capture des événements candidats de cinq octets ; Ctrl+C pour arrêter.",
+                    "Capturando eventos candidatos de cinco bytes; Ctrl+C para detener.",
+                    "Fünf Byte lange Parameterereignisse werden empfangen; Strg+C zum Beenden.",
+                ],
+            ),
+            (
+                "PANELS",
+                [
+                    "OUTPUTS · ↑↓ then Enter · Esc",
+                    "PANNEAUX · ↑↓ puis Entrée · Esc",
+                    "SALIDAS · ↑↓ y Enter · Esc",
+                    "AUSGÄNGE · ↑↓ dann Enter · Esc",
+                ],
+            ),
+            ("VOLUME", ["VOLUME", "VOLUME", "VOLUMEN", "LAUTSTÄRKE"]),
+            (
+                "COMMANDES",
+                ["CONTROLS", "COMMANDES", "CONTROLES", "STEUERUNG"],
+            ),
+            (
+                "ÉCRAN 828",
+                ["828 DISPLAY", "ÉCRAN 828", "PANTALLA 828", "828-ANZEIGE"],
+            ),
+            (
+                "CASQUES",
+                ["HEADPHONES", "CASQUES", "AURICULARES", "KOPFHÖRER"],
+            ),
+            ("ENTRÉE", ["INPUT", "ENTRÉE", "ENTRADA", "EINGANG"]),
+            ("SORTIE", ["OUTPUT", "SORTIE", "SALIDA", "AUSGANG"]),
+            ("MUET", ["MUTE", "MUET", "SILENCIO", "STUMM"]),
+            ("OUI", ["ON", "OUI", "SÍ", "AN"]),
+            ("NON", ["OFF", "NON", "NO", "AUS"]),
+            (
+                "ÉTAT INCONNU",
+                [
+                    "UNKNOWN STATE",
+                    "ÉTAT INCONNU",
+                    "ESTADO DESCONOCIDO",
+                    "UNBEKANNTER STATUS",
+                ],
+            ),
+            (
+                "NON DISPONIBLE",
+                [
+                    "UNAVAILABLE",
+                    "NON DISPONIBLE",
+                    "NO DISPONIBLE",
+                    "NICHT VERFÜGBAR",
+                ],
+            ),
+            ("STÉRÉO", ["STEREO", "STÉRÉO", "ESTÉREO", "STEREO"]),
+            (
+                "SON ACTIF",
+                ["SOUND ON", "SON ACTIF", "SONIDO ACTIVO", "TON AKTIV"],
+            ),
+            ("MONO", ["MONO", "MONO", "MONO", "MONO"]),
+            ("N/D", ["N/A", "N/D", "N/D", "N/V"]),
+            (
+                "UNKNOWN ID",
+                [
+                    "UNKNOWN ID",
+                    "ID À TROUVER",
+                    "ID DESCONOCIDO",
+                    "UNBEKANNTE ID",
+                ],
+            ),
+            (
+                "SENT",
+                [
+                    "Command sent: {STATUS}.",
+                    "Commande envoyée : {STATUS}.",
+                    "Comando enviado: {STATUS}.",
+                    "Befehl gesendet: {STATUS}.",
+                ],
+            ),
+            (
+                "LIMIT",
+                [
+                    "Limit reached (trim {TRIM}/100); no command sent.",
+                    "Limite atteinte (trim {TRIM}/100), aucune commande envoyée.",
+                    "Límite alcanzado (trim {TRIM}/100); no se envió ningún comando.",
+                    "Grenze erreicht (Trim {TRIM}/100); kein Befehl gesendet.",
+                ],
+            ),
+            (
+                "CONFIRMED",
+                [
+                    "{SOURCE}: {DB} dB (trim {TRIM}/100).",
+                    "{SOURCE} : {DB} dB (trim {TRIM}/100).",
+                    "{SOURCE}: {DB} dB (trim {TRIM}/100).",
+                    "{SOURCE}: {DB} dB (Trim {TRIM}/100).",
+                ],
+            ),
+            (
+                "NO_CONFIRMATION",
+                [
+                    "No confirmation received (command was still sent).",
+                    "Pas de confirmation reçue (commande envoyée tout de même).",
+                    "No se recibió confirmación (el comando sí se envió).",
+                    "Keine Bestätigung erhalten (Befehl wurde trotzdem gesendet).",
+                ],
+            ),
+            (
+                "UNKNOWN_VOLUME",
+                [
+                    "Volume for {SOURCE} is unknown; waiting for CueMix.",
+                    "Volume {SOURCE} inconnu : attente CueMix.",
+                    "Se desconoce el volumen de {SOURCE}; esperando a CueMix.",
+                    "Lautstärke für {SOURCE} unbekannt; warte auf CueMix.",
+                ],
+            ),
+            (
+                "UNKNOWN_MUTE",
+                [
+                    "Mute state for {SOURCE} is unknown; waiting for CueMix.",
+                    "Mute {SOURCE} inconnu : attente de l’état CueMix.",
+                    "Se desconoce el silencio de {SOURCE}; esperando a CueMix.",
+                    "Stummschaltung für {SOURCE} unbekannt; warte auf CueMix.",
+                ],
+            ),
+            (
+                "MONO_UNAVAILABLE",
+                [
+                    "Mono is unavailable for {SOURCE}: CueMix parameter not identified.",
+                    "Mono non disponible pour {SOURCE} : paramètre CueMix non identifié.",
+                    "Mono no está disponible para {SOURCE}: parámetro de CueMix no identificado.",
+                    "Mono für {SOURCE} nicht verfügbar: CueMix-Parameter nicht erkannt.",
+                ],
+            ),
+            (
+                "SAVE_PANEL_ERROR",
+                [
+                    "Could not save selected output: {ERROR}",
+                    "Impossible d’enregistrer le panneau : {ERROR}",
+                    "No se pudo guardar el panel seleccionado: {ERROR}",
+                    "Ausgewählten Ausgang konnte nicht gespeichert werden: {ERROR}",
+                ],
+            ),
+            (
+                "WEBSOCKET_CLOSED",
+                [
+                    "WebSocket connection closed",
+                    "Connexion WebSocket fermée",
+                    "Conexión WebSocket cerrada",
+                    "WebSocket-Verbindung geschlossen",
+                ],
+            ),
+            (
+                "UNEXPECTED_MONITOR_VALUE",
+                [
+                    "Unexpected MONITOR value: {VALUE}",
+                    "Valeur inattendue pour MONITOR : {VALUE}",
+                    "Valor inesperado de MONITOR: {VALUE}",
+                    "Unerwarteter MONITOR-Wert: {VALUE}",
+                ],
+            ),
+            (
+                "CONFIRMATION_ERROR",
+                [
+                    "Error while waiting for confirmation: {ERROR}",
+                    "Erreur en attente de confirmation : {ERROR}",
+                    "Error al esperar la confirmación: {ERROR}",
+                    "Fehler beim Warten auf Bestätigung: {ERROR}",
+                ],
+            ),
+            (
+                "CONNECTION_CLOSED",
+                [
+                    "CueMix closed the connection: {FRAME:?}",
+                    "CueMix a fermé la connexion : {FRAME:?}",
+                    "CueMix cerró la conexión: {FRAME:?}",
+                    "CueMix hat die Verbindung geschlossen: {FRAME:?}",
+                ],
+            ),
+            (
+                "UNKNOWN_MONO",
+                [
+                    "Mono state for {SOURCE} is unknown; waiting for CueMix.",
+                    "Mono {SOURCE} inconnu : attente de l’état CueMix.",
+                    "Se desconoce el mono de {SOURCE}; esperando a CueMix.",
+                    "Mono-Status für {SOURCE} unbekannt; warte auf CueMix.",
+                ],
+            ),
+        ];
+        entries
+            .iter()
+            .find(|(source, _)| *source == key)
+            .map(|(_, values)| values[index])
+            .unwrap_or(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_CONFIG: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn creates_default_config_without_overwriting_user_settings() {
+        let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir()
+            .join(format!("remote-28-locale-{}-{id}", std::process::id()))
+            .join(".config")
+            .join("remote-28.toml");
+        Locale::ensure_config_at(&path).unwrap();
+        let default_contents = fs::read_to_string(&path).unwrap();
+        assert!(default_contents.contains("# language = \"fr\""));
+        assert_eq!(Locale::from_config(&default_contents), None);
+
+        fs::write(&path, "language = \"es\"\n").unwrap();
+        Locale::ensure_config_at(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "language = \"es\"\n");
+        fs::remove_dir_all(path.ancestors().nth(2).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn precedence_and_normalization() {
+        assert_eq!(
+            Locale::detect_from(Some("fr_CA.UTF-8"), Some("de"), Some("es")),
+            Locale::Fr
+        );
+        assert_eq!(
+            Locale::detect_from(None, Some("es_MX"), Some("de")),
+            Locale::Es
+        );
+        assert_eq!(Locale::detect_from(None, None, Some("de_DE")), Locale::De);
+        assert_eq!(
+            Locale::detect_from(Some("C"), Some("es"), Some("fr")),
+            Locale::En
+        );
+        assert_eq!(
+            Locale::detect_from(None, None, Some("pt_BR.UTF-8")),
+            Locale::En
+        );
+    }
+    #[test]
+    fn config_override_and_invalid_fallback() {
+        assert_eq!(Locale::from_config("language = \"fr\""), Some(Locale::Fr));
+        assert_eq!(Locale::from_config("language = \"en\""), Some(Locale::En));
+        assert_eq!(Locale::from_config("language = \"es\""), Some(Locale::Es));
+        assert_eq!(Locale::from_config("language = \"de\""), Some(Locale::De));
+        assert_eq!(Locale::from_config("language = \"xx\""), None);
+        assert_eq!(Locale::from_config("# none"), None);
+    }
+    #[test]
+    fn config_location() {
+        assert_eq!(
+            Locale::config_path(Some(Path::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.config/remote-28.toml"))
+        );
+    }
+}

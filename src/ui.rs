@@ -1,6 +1,9 @@
 use std::f64::consts::PI;
 
-use crate::command::{OutputSource, OutputState};
+use crate::{
+    command::{OutputSource, OutputState},
+    locale::Locale,
+};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction as LayoutDirection, Layout, Rect},
@@ -39,12 +42,17 @@ enum SwitchValue {
     Unavailable,
 }
 
+fn tr(locale: Locale, key: &'static str) -> &'static str {
+    locale.text(key)
+}
+
 pub fn draw(
     frame: &mut Frame<'_>,
     source: OutputSource,
     state: &OutputState,
     db: Option<i16>,
     notice: Option<&str>,
+    locale: Locale,
 ) {
     let area = frame.area();
     frame.render_widget(
@@ -53,7 +61,7 @@ pub fn draw(
     );
 
     if area.width < 34 || area.height < 16 {
-        draw_too_small(frame, area, source, state, db, notice);
+        draw_too_small(frame, area, source, state, db, notice, locale);
         return;
     }
 
@@ -84,16 +92,16 @@ pub fn draw(
         ])
         .areas(app_area);
 
-    draw_header(frame, header, source, db);
+    draw_header(frame, header, source, db, locale);
     if wide {
-        draw_wide_body(frame, body, source, state);
+        draw_wide_body(frame, body, source, state, locale);
     } else {
-        draw_narrow_body(frame, body, source, state);
+        draw_narrow_body(frame, body, source, state, locale);
     }
-    draw_footer(frame, footer, source, notice);
+    draw_footer(frame, footer, source, notice, locale);
 }
 
-pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource) {
+pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource, locale: Locale) {
     use ratatui::widgets::Clear;
     let area = frame.area();
     let width = 32.min(area.width);
@@ -124,7 +132,7 @@ pub fn draw_source_picker(frame: &mut Frame<'_>, selected: OutputSource) {
     })
     .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(items).block(panel_block("PANNEAUX · ↑↓ puis Entrée · Esc")),
+        Paragraph::new(items).block(panel_block(tr(locale, "PANELS"))),
         popup,
     );
 }
@@ -143,7 +151,13 @@ fn format_db_label(source: OutputSource, db: Option<i16>) -> String {
     )
 }
 
-fn draw_header(frame: &mut Frame<'_>, area: Rect, source: OutputSource, db: Option<i16>) {
+fn draw_header(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    source: OutputSource,
+    db: Option<i16>,
+    locale: Locale,
+) {
     let db_label = format_db_label(source, db);
     let title = Line::from(vec![
         Span::styled("←  ", Style::default().fg(CYAN)),
@@ -151,7 +165,10 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, source: OutputSource, db: Opti
             source.label(),
             Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("  →   VOLUME   ", Style::default().fg(MUTED_TEXT)),
+        Span::styled(
+            format!("  →   {}   ", tr(locale, "VOLUME")),
+            Style::default().fg(MUTED_TEXT),
+        ),
         Span::styled(
             db_label,
             Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
@@ -165,7 +182,13 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, source: OutputSource, db: Opti
     );
 }
 
-fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state: &OutputState) {
+fn draw_wide_body(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    source: OutputSource,
+    state: &OutputState,
+    locale: Locale,
+) {
     let [mute, center, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([
@@ -180,17 +203,25 @@ fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state
         mute,
         SwitchKind::Mute,
         switch_value(state.muted, !source.has_mute_mapping()),
+        locale,
     );
-    draw_front_display(frame, center, source, state.trim);
+    draw_front_display(frame, center, source, state.trim, locale);
     draw_switch(
         frame,
         mono,
         SwitchKind::Mono,
         switch_value(state.mono, !source.supports_mono()),
+        locale,
     );
 }
 
-fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state: &OutputState) {
+fn draw_narrow_body(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    source: OutputSource,
+    state: &OutputState,
+    locale: Locale,
+) {
     let switches_height = area.height.min(3);
     let display_height = area.height.saturating_sub(switches_height).min(12);
     let [display, switches] = Layout::default()
@@ -201,7 +232,7 @@ fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, sta
         ])
         .areas(area);
 
-    draw_front_display(frame, display, source, state.trim);
+    draw_front_display(frame, display, source, state.trim, locale);
     let [mute, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -211,12 +242,14 @@ fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, sta
         mute,
         SwitchKind::Mute,
         switch_value(state.muted, !source.has_mute_mapping()),
+        locale,
     );
     draw_switch(
         frame,
         mono,
         SwitchKind::Mono,
         switch_value(state.mono, !source.supports_mono()),
+        locale,
     );
 }
 
@@ -232,8 +265,14 @@ fn switch_value(value: Option<bool>, unavailable: bool) -> SwitchValue {
     }
 }
 
-fn draw_front_display(frame: &mut Frame<'_>, area: Rect, source: OutputSource, trim: Option<u8>) {
-    let block = display_block();
+fn draw_front_display(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    source: OutputSource,
+    trim: Option<u8>,
+    locale: Locale,
+) {
+    let block = display_block(locale);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width < 12 || inner.height < 3 {
@@ -244,7 +283,7 @@ fn draw_front_display(frame: &mut Frame<'_>, area: Rect, source: OutputSource, t
         .direction(LayoutDirection::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .areas(inner);
-    let tab_areas = draw_display_tabs(frame, tabs, source);
+    let tab_areas = draw_display_tabs(frame, tabs, source, locale);
     let selected_tab = match source {
         OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
         OutputSource::Monitor => 3,
@@ -331,7 +370,12 @@ fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
     trim.map(|value| 1.0 - f64::from(value) / 100.0)
 }
 
-fn draw_display_tabs(frame: &mut Frame<'_>, area: Rect, source: OutputSource) -> [Rect; 4] {
+fn draw_display_tabs(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    source: OutputSource,
+    locale: Locale,
+) -> [Rect; 4] {
     let selected = match source {
         OutputSource::Monitor => 3,
         OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
@@ -347,7 +391,12 @@ fn draw_display_tabs(frame: &mut Frame<'_>, area: Rect, source: OutputSource) ->
         .areas(area);
     for (index, (tab_area, label)) in tabs
         .iter()
-        .zip(["PHONES", "IN", "OUT", "MONITOR"])
+        .zip([
+            tr(locale, "CASQUES"),
+            tr(locale, "ENTRÉE"),
+            tr(locale, "SORTIE"),
+            "MONITOR",
+        ])
         .enumerate()
     {
         let active = index == selected;
@@ -375,18 +424,56 @@ fn display_channel_label(source: OutputSource) -> &'static str {
     }
 }
 
-fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: SwitchValue) {
+fn draw_switch(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    kind: SwitchKind,
+    state: SwitchValue,
+    locale: Locale,
+) {
     let (title, value, detail, color) = match (kind, state) {
-        (SwitchKind::Mute, SwitchValue::On) => ("MUTE", "ON", "MUET", RED),
-        (SwitchKind::Mute, SwitchValue::Off) => ("MUTE", "OFF", "SON ACTIF", GREEN),
-        (SwitchKind::Mute, SwitchValue::Unknown) => ("MUTE", "?", "ÉTAT INCONNU", AMBER),
-        (SwitchKind::Mono, SwitchValue::On) => ("MONO", "ON", "MONO", AMBER),
-        (SwitchKind::Mono, SwitchValue::Off) => ("MONO", "OFF", "STÉRÉO", CYAN),
-        (SwitchKind::Mono, SwitchValue::Unknown) => ("MONO", "?", "ÉTAT INCONNU", AMBER),
-        (SwitchKind::Mono, SwitchValue::Unavailable) => {
-            ("MONO", "N/A", "NON DISPONIBLE", MUTED_TEXT)
+        (SwitchKind::Mute, SwitchValue::On) => (
+            tr(locale, "MUET"),
+            tr(locale, "OUI"),
+            tr(locale, "MUET"),
+            RED,
+        ),
+        (SwitchKind::Mute, SwitchValue::Off) => (
+            tr(locale, "MUET"),
+            tr(locale, "NON"),
+            tr(locale, "SON ACTIF"),
+            GREEN,
+        ),
+        (SwitchKind::Mute, SwitchValue::Unknown) => {
+            (tr(locale, "MUET"), "?", tr(locale, "ÉTAT INCONNU"), AMBER)
         }
-        (SwitchKind::Mute, SwitchValue::Unavailable) => ("MUTE", "N/A", "ID À TROUVER", AMBER),
+        (SwitchKind::Mono, SwitchValue::On) => (
+            tr(locale, "MONO"),
+            tr(locale, "OUI"),
+            tr(locale, "MONO"),
+            AMBER,
+        ),
+        (SwitchKind::Mono, SwitchValue::Off) => (
+            tr(locale, "MONO"),
+            tr(locale, "NON"),
+            tr(locale, "STÉRÉO"),
+            CYAN,
+        ),
+        (SwitchKind::Mono, SwitchValue::Unknown) => {
+            (tr(locale, "MONO"), "?", tr(locale, "ÉTAT INCONNU"), AMBER)
+        }
+        (SwitchKind::Mono, SwitchValue::Unavailable) => (
+            tr(locale, "MONO"),
+            tr(locale, "N/D"),
+            tr(locale, "NON DISPONIBLE"),
+            MUTED_TEXT,
+        ),
+        (SwitchKind::Mute, SwitchValue::Unavailable) => (
+            tr(locale, "MUET"),
+            tr(locale, "N/D"),
+            tr(locale, "UNKNOWN ID"),
+            AMBER,
+        ),
     };
 
     let block = panel_block(title);
@@ -428,46 +515,86 @@ fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: Switc
     );
 }
 
-fn command_legend(width: u16, source: OutputSource) -> Vec<Line<'static>> {
-    let mute = if source.has_mute_mapping() {
-        "m mute"
-    } else {
-        "m N/A"
+fn command_legend(width: u16, source: OutputSource, locale: Locale) -> Vec<Line<'static>> {
+    let mute = match (locale, source.has_mute_mapping()) {
+        (Locale::Fr, true) => "m muet",
+        (Locale::Fr, false) => "m N/D",
+        (Locale::Es, true) => "m silencio",
+        (Locale::Es, false) => "m N/D",
+        (Locale::De, true) => "m stumm",
+        (Locale::De, false) => "m N/V",
+        (_, true) => "m mute",
+        (_, false) => "m N/A",
     };
-    let mono = if source.supports_mono() {
-        "o mono"
-    } else {
-        "o N/A"
+    let mono = match (locale, source.supports_mono()) {
+        (_, true) => "o mono",
+        (Locale::Fr, false) => "o N/D",
+        (Locale::Es, false) => "o N/D",
+        (Locale::De, false) => "o N/V",
+        (_, false) => "o N/A",
     };
-    match width {
-        86.. => vec![Line::from(format!(
-            "←/→ panneau   ↑/↓ volume   Maj+↑/↓ ±3 dB   {mute}   {mono}   q quitter"
-        ))],
-        56.. => vec![Line::from(format!(
-            "←/→ choix  ↑/↓ vol  Maj±3dB  {mute}  {mono}  q sortir"
-        ))],
-        43.. => vec![Line::from(format!(
-            "←→ écran ↑↓ vol Maj±3 {mute} {mono} q fin"
-        ))],
-        _ => vec![
-            Line::from("←/→ panneau"),
-            Line::from("↑/↓ volume  Maj ±3 dB"),
-            Line::from(format!("{mute}  {mono}  q quitter")),
-        ],
+    let full = match locale {
+        Locale::Fr => format!("←/→ panneau ↑/↓ volume Maj±3 dB {mute} {mono} q fin"),
+        Locale::Es => {
+            format!("←/→ panel   ↑/↓ volumen   Mayús+↑/↓ ±3 dB   {mute}   {mono}   q salir")
+        }
+        Locale::De => format!(
+            "←/→ Ausgang   ↑/↓ Lautstärke   Umschalt+↑/↓ ±3 dB   {mute}   {mono}   q beenden"
+        ),
+        Locale::En => {
+            format!("←/→ output   ↑/↓ volume   Shift+↑/↓ ±3 dB   {mute}   {mono}   q quit")
+        }
+    };
+    let compact = match locale {
+        Locale::Fr => format!("←→ panneau ↑↓ vol Maj±3 {mute} {mono} q fin"),
+        Locale::Es => format!("←→ panel ↑↓ vol Mayús±3 {mute} {mono} q fin"),
+        Locale::De => format!("←→ Ausgang ↑↓ Lautst. Umschalt±3 {mute} {mono} q Ende"),
+        Locale::En => format!("←→ output ↑↓ vol Shift±3 {mute} {mono} q quit"),
+    };
+    if width >= 86 {
+        vec![Line::from(full)]
+    } else if width >= 56 {
+        vec![Line::from(compact)]
+    } else if width >= 43 {
+        let short = match locale {
+            Locale::Fr => format!("←→ panneau ↑↓vol {mute} {mono} q"),
+            Locale::Es => format!("←→ panel ↑↓vol {mute} {mono} q"),
+            Locale::De => format!("←→ Ausgang ↑↓vol {mute} {mono} q"),
+            Locale::En => format!("←→ output ↑↓vol {mute} {mono} q"),
+        };
+        vec![Line::from(short)]
+    } else {
+        let (output, volume, quit) = match locale {
+            Locale::Fr => ("←/→ panneau", "↑/↓ volume", "q quitter"),
+            Locale::Es => ("←/→ panel", "↑/↓ volumen", "q salir"),
+            Locale::De => ("←/→ Ausgang", "↑/↓ Lautstärke", "q beenden"),
+            Locale::En => ("←/→ output", "↑/↓ volume", "q quit"),
+        };
+        vec![
+            Line::from(output),
+            Line::from(volume),
+            Line::from(format!("{mute}  {mono}  {quit}")),
+        ]
     }
 }
 
-fn draw_footer(frame: &mut Frame<'_>, area: Rect, source: OutputSource, notice: Option<&str>) {
+fn draw_footer(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    source: OutputSource,
+    notice: Option<&str>,
+    locale: Locale,
+) {
     let color = if notice.is_some() { AMBER } else { MUTED_TEXT };
     let paragraph = match notice {
         Some(text) => Paragraph::new(text),
-        None => Paragraph::new(command_legend(area.width, source)),
+        None => Paragraph::new(command_legend(area.width, source, locale)),
     };
     frame.render_widget(
         paragraph
             .style(Style::default().fg(color))
             .alignment(Alignment::Center)
-            .block(panel_block("COMMANDES")),
+            .block(panel_block(tr(locale, "COMMANDES"))),
         area,
     );
 }
@@ -479,16 +606,17 @@ fn draw_too_small(
     state: &OutputState,
     db: Option<i16>,
     notice: Option<&str>,
+    locale: Locale,
 ) {
     let mute = if source.has_mute_mapping() {
-        switch_label(state.muted)
+        switch_label(state.muted, locale)
     } else {
-        "N/A"
+        tr(locale, "N/D")
     };
     let mono = if source.supports_mono() {
-        switch_label(state.mono)
+        switch_label(state.mono, locale)
     } else {
-        "N/A"
+        tr(locale, "N/D")
     };
     let db_label = format_db_label(source, db);
     let help_or_notice = match notice {
@@ -498,16 +626,33 @@ fn draw_too_small(
         )),
         None => Line::from(Span::styled(
             format!(
-                "←→ pan ↑↓ vol {} {} q",
+                "{} ↑↓ {} {} {} q",
+                match locale {
+                    Locale::Fr => "←→ panneau",
+                    Locale::Es => "←→ panel",
+                    Locale::De => "←→ Ausgang",
+                    Locale::En => "←→ output",
+                },
+                match locale {
+                    Locale::Fr => "vol",
+                    Locale::Es => "vol",
+                    Locale::De => "Lautst.",
+                    Locale::En => "vol",
+                },
                 if source.has_mute_mapping() {
-                    "m mute"
+                    match locale {
+                        Locale::Fr => "m muet",
+                        Locale::Es => "m silencio",
+                        Locale::De => "m stumm",
+                        Locale::En => "m mute",
+                    }
                 } else {
-                    "m N/A"
+                    tr(locale, "N/D")
                 },
                 if source.supports_mono() {
                     "o mono"
                 } else {
-                    "o N/A"
+                    tr(locale, "N/D")
                 },
             ),
             Style::default().fg(MUTED_TEXT),
@@ -522,7 +667,7 @@ fn draw_too_small(
                 Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
             ),
         ]),
-        Line::from(format!("MUTE {mute}   MONO {mono}")),
+        Line::from(format!("{} {mute}   MONO {mono}", tr(locale, "MUET"))),
         help_or_notice,
     ];
     frame.render_widget(
@@ -533,17 +678,17 @@ fn draw_too_small(
     );
 }
 
-fn switch_label(state: Option<bool>) -> &'static str {
+fn switch_label(state: Option<bool>, locale: Locale) -> &'static str {
     match state {
-        Some(true) => "ON",
-        Some(false) => "OFF",
+        Some(true) => tr(locale, "OUI"),
+        Some(false) => tr(locale, "NON"),
         None => "?",
     }
 }
 
-fn display_block() -> Block<'static> {
+fn display_block(locale: Locale) -> Block<'static> {
     Block::default()
-        .title("828 DISPLAY")
+        .title(tr(locale, "ÉCRAN 828"))
         .title_alignment(Alignment::Center)
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
@@ -583,6 +728,7 @@ mod tests {
                     &state,
                     state.trim.map(|trim| -(trim as i16)),
                     None,
+                    Locale::Fr,
                 )
             })
             .expect("test frame should render");
@@ -598,49 +744,88 @@ mod tests {
     }
 
     #[test]
-    fn command_legend_fits_the_footer_at_responsive_widths() {
-        for source in [
-            OutputSource::Monitor,
-            OutputSource::Headphones1,
-            OutputSource::Headphones2,
+    fn localized_ui_translates_controls_and_preserves_cuemix_source_names() {
+        for (locale, mute_label) in [
+            (Locale::En, "MUTE"),
+            (Locale::Fr, "MUET"),
+            (Locale::Es, "SILENCIO"),
+            (Locale::De, "STUMM"),
         ] {
-            for width in [34, 43, 56, 65, 86, 100] {
-                let lines = command_legend(width, source);
-                assert!(!lines.is_empty());
-                for line in lines {
-                    let line_width = line
-                        .spans
-                        .iter()
-                        .map(|span| span.content.chars().count())
-                        .sum::<usize>();
-                    assert!(line_width <= usize::from(width - 2));
+            let backend = TestBackend::new(100, 30);
+            let mut terminal = Terminal::new(backend).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw(
+                        frame,
+                        OutputSource::Headphones1,
+                        &OutputState::default(),
+                        None,
+                        None,
+                        locale,
+                    )
+                })
+                .unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(
+                text.contains(mute_label),
+                "missing {mute_label} for {locale:?}"
+            );
+            assert!(text.contains("HEADPHONES #1"));
+            assert!(text.contains("MONITOR"));
+        }
+    }
+
+    #[test]
+    fn command_legend_fits_the_footer_at_responsive_widths() {
+        for locale in [Locale::En, Locale::Fr, Locale::Es, Locale::De] {
+            for source in [
+                OutputSource::Monitor,
+                OutputSource::Headphones1,
+                OutputSource::Headphones2,
+            ] {
+                for width in [34, 43, 56, 65, 86, 100] {
+                    let lines = command_legend(width, source, locale);
+                    assert!(!lines.is_empty());
+                    for line in lines {
+                        let line_width = line
+                            .spans
+                            .iter()
+                            .map(|span| span.content.chars().count())
+                            .sum::<usize>();
+                        assert!(
+                            line_width <= usize::from(width - 2),
+                            "legend too wide: locale={locale:?}, source={source:?}, width={width}, got={line_width}"
+                        );
+                    }
                 }
             }
         }
-        assert_eq!(command_legend(34, OutputSource::Monitor).len(), 3);
+        assert_eq!(
+            command_legend(34, OutputSource::Monitor, Locale::Fr).len(),
+            3
+        );
     }
 
     #[test]
     fn medium_width_layout_shows_the_complete_command_legend() {
         let text = rendered_text(65, 24, OutputSource::Monitor, OutputState::default());
-        for control in [
-            "←/→ choix",
-            "↑/↓ vol",
-            "Maj±3dB",
-            "m mute",
-            "o mono",
-            "q sortir",
-        ] {
+        for control in ["←→ panneau", "↑↓ vol", "Maj±3", "m muet", "o mono", "q fin"] {
             assert!(text.contains(control), "missing legend item: {control}");
         }
         let headphones_text =
             rendered_text(65, 24, OutputSource::Headphones1, OutputState::default());
-        assert!(headphones_text.contains("m mute"));
-        assert!(headphones_text.contains("o N/A"));
+        assert!(headphones_text.contains("m muet"));
+        assert!(headphones_text.contains("o N/D"));
         let headphones2_text =
             rendered_text(65, 24, OutputSource::Headphones2, OutputState::default());
-        assert!(headphones2_text.contains("m mute"));
-        assert!(headphones2_text.contains("o N/A"));
+        assert!(headphones2_text.contains("m muet"));
+        assert!(headphones2_text.contains("o N/D"));
     }
 
     #[test]
@@ -653,7 +838,16 @@ mod tests {
             mono: Some(true),
         };
         terminal
-            .draw(|frame| draw(frame, OutputSource::Monitor, &state, Some(-59), None))
+            .draw(|frame| {
+                draw(
+                    frame,
+                    OutputSource::Monitor,
+                    &state,
+                    Some(-59),
+                    None,
+                    Locale::Fr,
+                )
+            })
             .expect("test frame should render");
 
         let buffer = terminal.backend().buffer();
@@ -670,7 +864,7 @@ mod tests {
                 .expect("expected text should be visible")
         };
         assert_eq!(row_with("828 REMOTE"), 6);
-        assert_eq!(row_with("828 DISPLAY"), 9);
+        assert_eq!(row_with("ÉCRAN 828"), 9);
         assert_eq!(row_with("COMMANDES"), 21);
     }
 
@@ -683,11 +877,11 @@ mod tests {
         };
         let text = rendered_text(100, 30, OutputSource::Monitor, state);
         assert!(text.contains("-59 dB"));
-        assert!(text.contains("MUTE"));
-        assert!(text.contains("ON"));
+        assert!(text.contains("MUET"));
+        assert!(text.contains("OUI"));
         assert!(text.contains("STÉRÉO"));
-        assert!(text.contains("828 DISPLAY"));
-        assert!(text.contains("PHONES"));
+        assert!(text.contains("ÉCRAN 828"));
+        assert!(text.contains("CASQUES"));
         assert!(text.contains("MONITOR"));
         assert!(text.contains("1-2"));
     }
@@ -704,10 +898,10 @@ mod tests {
         let unknown = rendered_text(100, 30, OutputSource::Monitor, OutputState::default());
 
         for label in [
-            "828 DISPLAY",
-            "PHONES",
-            "IN",
-            "OUT",
+            "ÉCRAN 828",
+            "CASQUES",
+            "ENTRÉE",
+            "SORTIE",
             "MONITOR",
             "0 dB",
             "1-2",
@@ -722,7 +916,7 @@ mod tests {
         assert_eq!(volume_arc_progress(Some(0)), Some(1.0));
         assert_eq!(volume_arc_progress(Some(100)), Some(0.0));
         assert_eq!(volume_arc_progress(None), None);
-        assert!(quiet.contains("N/A"));
+        assert!(quiet.contains("N/D"));
         assert!(quiet.contains("1"));
         let cyan = Color::Rgb(73, 220, 228);
         let full_arc = rendered_buffer(100, 30, OutputSource::Monitor, state(0));
@@ -747,11 +941,11 @@ mod tests {
         let text = rendered_text(56, 20, OutputSource::Headphones1, state);
         assert!(text.contains("HEADPHONES #1"));
         assert!(text.contains("~-32 dB"));
-        assert!(text.contains("MUTE"));
-        assert!(text.contains("OFF"));
-        assert!(text.contains("N/A"));
+        assert!(text.contains("MUET"));
+        assert!(text.contains("NON"));
+        assert!(text.contains("N/D"));
         assert!(text.contains("MONO"));
-        assert!(text.contains("N/A"));
+        assert!(text.contains("N/D"));
         assert!(!text.contains("MONO ?"));
     }
 
@@ -765,9 +959,9 @@ mod tests {
         let text = rendered_text(56, 20, OutputSource::Headphones2, state);
         assert!(text.contains("HEADPHONES #2"));
         assert!(text.contains("~-28 dB"));
-        assert!(text.contains("MUTE"));
-        assert!(text.contains("ON"));
-        assert!(text.contains("N/A"));
+        assert!(text.contains("MUET"));
+        assert!(text.contains("OUI"));
+        assert!(text.contains("N/D"));
         assert!(text.contains("MONO"));
         assert!(text.contains("2"));
         assert!(!text.contains("MONO ?"));
@@ -777,9 +971,9 @@ mod tests {
     fn unknown_headphones_trim_shows_pending_state() {
         let text = rendered_text(56, 20, OutputSource::Headphones1, OutputState::default());
         assert!(text.contains("— dB"));
-        assert!(text.contains("PHONES"));
+        assert!(text.contains("CASQUES"));
         assert!(text.contains("1"));
-        assert!(text.contains("MUTE"));
+        assert!(text.contains("MUET"));
         assert!(text.contains("?"));
     }
 
@@ -788,10 +982,10 @@ mod tests {
         let text = rendered_text(56, 20, OutputSource::Headphones2, OutputState::default());
         assert!(text.contains("HEADPHONES #2"));
         assert!(text.contains("— dB"));
-        assert!(text.contains("MUTE"));
+        assert!(text.contains("MUET"));
         assert!(text.contains("?"));
         assert!(text.contains("MONO"));
-        assert!(text.contains("N/A"));
+        assert!(text.contains("N/D"));
     }
 
     #[test]
@@ -804,7 +998,7 @@ mod tests {
         let text = rendered_text(90, 16, OutputSource::Monitor, state);
         assert!(text.contains("MONITOR"));
         assert!(text.contains("-20 dB"));
-        assert!(text.contains("MUTE"));
+        assert!(text.contains("MUET"));
     }
 
     #[test]
@@ -813,7 +1007,7 @@ mod tests {
         let text = rendered_text(30, 8, OutputSource::Headphones1, state);
         assert!(text.contains("HEADPHONES #1"));
         assert!(text.contains("— dB"));
-        assert!(text.contains("MUTE ?"));
-        assert!(text.contains("MONO N/A"));
+        assert!(text.contains("MUET ?"));
+        assert!(text.contains("MONO N/D"));
     }
 }

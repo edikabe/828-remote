@@ -1,4 +1,5 @@
 mod command;
+mod locale;
 mod preferences;
 mod protocol;
 mod ui;
@@ -9,6 +10,7 @@ use command::{
 };
 use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use locale::Locale;
 use preferences::{load_last_selected_source, save_last_selected_source};
 use protocol::{Event as DeviceEvent, decode_event, encode_action};
 use std::{
@@ -152,6 +154,8 @@ fn hold_step(held_for: Duration) -> u8 {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let _ = locale::Locale::ensure_config_file();
+    let locale = locale::Locale::current();
     let mut host = env::var("MOTU_HOST").unwrap_or_else(|_| DEFAULT_HOST.to_owned());
     let mut port = env::var("MOTU_PORT")
         .unwrap_or_else(|_| DEFAULT_PORT.to_string())
@@ -161,9 +165,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--host" => host = args.next().ok_or("valeur manquante pour --host")?,
-            "--port" => port = args.next().ok_or("valeur manquante pour --port")?.parse()?,
-            "--serial" => serial = args.next().ok_or("valeur manquante pour --serial")?,
+            "--host" => {
+                host = args
+                    .next()
+                    .ok_or_else(|| locale.text("MISSING_OPTION").replace("{OPTION}", "--host"))?
+            }
+            "--port" => {
+                port = args
+                    .next()
+                    .ok_or_else(|| locale.text("MISSING_OPTION").replace("{OPTION}", "--port"))?
+                    .parse()?
+            }
+            "--serial" => {
+                serial = args.next().ok_or_else(|| {
+                    locale
+                        .text("MISSING_OPTION")
+                        .replace("{OPTION}", "--serial")
+                })?
+            }
             "up" => {
                 mode = Some(Mode::Command(ControlCommand::AdjustVolume {
                     source: OutputSource::Monitor,
@@ -207,20 +226,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 mode = Some(Mode::Trace(format));
             }
             "--help" | "-h" => {
+                let help = match locale {
+                    locale::Locale::En => {
+                        "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode and the last selected panel is restored (MONITOR by default). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ changes panel; Space opens the panel list; ↑/↓ adjusts volume; Shift+↑/↓: ±3 dB; m toggles mute when state is known; o toggles MONITOR mono; q/Esc quits.\nDefaults: {HOST}:{PORT}/{SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                    }
+                    locale::Locale::Fr => {
+                        "Utilisation : remote-828 [--host HÔTE] [--port PORT] [--serial SÉRIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSans commande, l’application démarre en mode interactif et restaure le dernier panneau sélectionné (MONITOR par défaut). `trace` affiche les trames WebSocket brutes ; `trace --events` affiche les événements candidats de cinq octets, y compris les identifiants inconnus. ←/→ change de panneau ; Espace ouvre la liste ; ↑/↓ règle le volume ; Maj+↑/↓ : ±3 dB ; m active/désactive le muet si l’état est connu ; o active/désactive le mono de MONITOR ; q/Échap quitte.\nValeurs par défaut : {HOST}:{PORT}/{SERIAL}\nVariables d’environnement : MOTU_HOST, MOTU_PORT, MOTU_SERIAL (options CLI prioritaires) ; MOTU_WS_URL remplace l’adresse complète"
+                    }
+                    locale::Locale::Es => {
+                        "Uso: remote-828 [--host HOST] [--port PUERTO] [--serial SERIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSin comando se inicia el modo interactivo y se restaura el último panel seleccionado (MONITOR por defecto). `trace` muestra tramas WebSocket sin procesar; `trace --events` muestra eventos candidatos de cinco bytes, incluidos identificadores desconocidos. ←/→ cambia de panel; Espacio abre la lista; ↑/↓ ajusta el volumen; Mayús+↑/↓: ±3 dB; m alterna el silencio si se conoce el estado; o alterna mono en MONITOR; q/Esc sale.\nValores predeterminados: {HOST}:{PORT}/{SERIAL}\nEntorno: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (las opciones CLI tienen prioridad); MOTU_WS_URL reemplaza la URL completa"
+                    }
+                    locale::Locale::De => {
+                        "Verwendung: remote-828 [--host HOST] [--port PORT] [--serial SERIENNUMMER] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nOhne Befehl startet der interaktive Modus und stellt den zuletzt gewählten Ausgang wieder her (MONITOR als Vorgabe). `trace` gibt rohe WebSocket-Frames aus; `trace --events` zeigt fünf Byte lange Parameter-Ereigniskandidaten einschließlich unbekannter IDs. ←/→ wechselt den Ausgang; Leertaste öffnet die Ausgangsliste; ↑/↓ regelt die Lautstärke; Umschalt+↑/↓: ±3 dB; m schaltet Stummschaltung um, falls der Status bekannt ist; o schaltet Mono für MONITOR um; q/Esc beendet.\nVorgaben: {HOST}:{PORT}/{SERIAL}\nUmgebung: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI-Optionen haben Vorrang); MOTU_WS_URL ersetzt die vollständige URL"
+                    }
+                };
                 println!(
-                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. The interactive carousel restores the last selected output (defaults to MONITOR). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute when its state is known; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                    "{}",
+                    help.replace("{HOST}", DEFAULT_HOST)
+                        .replace("{PORT}", &DEFAULT_PORT.to_string())
+                        .replace("{SERIAL}", DEFAULT_SERIAL)
                 );
                 return Ok(());
             }
             _ => {
-                return Err(
-                    format!("argument inconnu : {arg}; utilisez --help pour l’aide").into(),
-                );
+                return Err(locale.text("UNKNOWN_ARG").replace("{ARG}", &arg).into());
             }
         }
     }
     if host.is_empty() || host.contains('/') || serial.is_empty() || serial.contains('/') {
-        return Err("host et numéro de série doivent être renseignés sans slash".into());
+        return Err(locale.text("BAD_HOST_SERIAL").into());
     }
     let mode = mode.unwrap_or(Mode::Interactive);
     let initial_source = match mode {
@@ -228,13 +262,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         _ => OutputSource::Monitor,
     };
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
-    println!("Connexion à CueMix 5 : {url}");
+    println!("{}", locale.text("CONNECTING").replace("{URL}", &url));
     let (mut socket, _) = connect_async(&url).await?;
     let mut state = ControlState::default();
     if let Some(source) = required_initial_volume(mode) {
         println!(
-            "Connecté. Attente du volume {} (timeout 10 s)…",
-            source.label()
+            "{}",
+            locale
+                .text("WAITING_VOLUME")
+                .replace("{SOURCE}", source.label())
         );
         timeout(Duration::from_secs(10), async {
             loop {
@@ -244,7 +280,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             if let DeviceEvent::MonitorTrim(value) = event
                                 && value > MAX_OUTPUT_TRIM
                             {
-                                break Err(format!("valeur MONITOR inattendue : {value}"));
+                                break Err(locale
+                                    .text("UNEXPECTED_MONITOR_VALUE")
+                                    .replace("{VALUE}", &value.to_string()));
                             }
                             apply_event(&mut state, event);
                         }
@@ -258,23 +296,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                     Some(Ok(Message::Close(frame))) => {
-                        break Err(format!("CueMix a fermé la connexion : {frame:?}"));
+                        break Err(Locale::current()
+                            .text("CONNECTION_CLOSED")
+                            .replace("{FRAME:?}", &format!("{frame:?}")));
                     }
                     Some(Ok(_)) => {}
                     Some(Err(e)) => break Err(e.to_string()),
-                    None => break Err("connexion WebSocket fermée".to_owned()),
+                    None => break Err(locale.text("WEBSOCKET_CLOSED").to_owned()),
                 }
             }
         })
         .await
         .map_err(|_| {
-            format!(
-                "aucun état de volume {} reçu en 10 secondes; vérifiez CueMix 5 et l’adresse WebSocket",
-                source.label()
-            )
+            locale
+                .text("TIMEOUT_VOLUME")
+                .replace("{SOURCE}", source.label())
         })??;
     } else {
-        println!("Connecté à CueMix 5.");
+        println!("{}", locale.text("CONNECTED"));
     }
 
     if needs_additional_initial_state(mode, &state) {
@@ -303,47 +342,53 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     match mode {
         Mode::Interactive => run_interactive(socket, state, initial_source).await?,
-        Mode::Trace(format) => run_trace(socket, format).await?,
-        Mode::Command(command) => run_one_shot(socket, state, command).await?,
+        Mode::Trace(format) => run_trace(socket, format, locale).await?,
+        Mode::Command(command) => run_one_shot(socket, state, command, locale).await?,
     }
     Ok(())
 }
 
-async fn run_trace<S>(mut socket: S, format: TraceFormat) -> Result<(), Box<dyn Error>>
+async fn run_trace<S>(
+    mut socket: S,
+    format: TraceFormat,
+    locale: locale::Locale,
+) -> Result<(), Box<dyn Error>>
 where
     S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
         + Unpin,
 {
     match format {
-        TraceFormat::Raw => {
-            println!("Capture passive des trames WebSocket reçues; Ctrl+C pour arrêter.")
-        }
-        TraceFormat::Events => println!(
-            "Capture passive des événements de paramètre candidats (5 octets); Ctrl+C pour arrêter."
-        ),
+        TraceFormat::Raw => println!("{}", locale.text("TRACE_RAW")),
+        TraceFormat::Events => println!("{}", locale.text("TRACE_EVENTS")),
     }
     while let Some(message) = socket.next().await {
         match message? {
             Message::Binary(data) => match format {
                 TraceFormat::Raw => println!(
-                    "RX BINARY ({} octets): {}",
+                    "{} ({} bytes): {}",
+                    locale.text("RX_BINARY"),
                     data.len(),
                     format_binary_frame(&data)
                 ),
                 TraceFormat::Events => {
-                    if let Some(event) = format_parameter_event(&data) {
+                    if let Some(event) = format_parameter_event(&data, locale) {
                         println!("{event}");
                     }
                 }
             },
             Message::Text(text) if matches!(format, TraceFormat::Raw) => {
-                println!("RX TEXT: {text}")
+                println!("{}: {text}", locale.text("RX_TEXT"))
             }
             Message::Text(_) => {}
             Message::Ping(data) => socket.send(Message::Pong(data)).await?,
             Message::Close(frame) => {
-                println!("CueMix a fermé la connexion : {frame:?}");
+                println!(
+                    "{}",
+                    Locale::current()
+                        .text("CONNECTION_CLOSED")
+                        .replace("{FRAME:?}", &format!("{frame:?}"))
+                );
                 break;
             }
             _ => {}
@@ -352,23 +397,38 @@ where
     Ok(())
 }
 
-fn format_parameter_event(data: &[u8]) -> Option<String> {
+fn format_parameter_event(data: &[u8], locale: locale::Locale) -> Option<String> {
     if data.len() != 5 {
         return None;
     }
     let id = format_binary_frame(&data[..4]).replace(' ', "");
     let value = data[4];
     let label = match decode_event(data) {
-        Some(DeviceEvent::MonitorTrim(_)) => "MONITOR TRIM",
-        Some(DeviceEvent::MonitorMono(_)) => "MONITOR MONO",
-        Some(DeviceEvent::MonitorMute(_)) => "MONITOR MUTE",
-        Some(DeviceEvent::Headphones1Trim(_)) => "POSSIBLE HEADPHONES #1 TRIM",
-        Some(DeviceEvent::Headphones1Mute(_)) => "HEADPHONES #1 MUTE",
-        Some(DeviceEvent::Headphones2Trim(_)) => "POSSIBLE HEADPHONES #2 TRIM",
-        Some(DeviceEvent::Headphones2Mute(_)) => "HEADPHONES #2 MUTE",
-        None => "UNKNOWN PARAMETER",
+        Some(DeviceEvent::MonitorTrim(_)) => format!("{} MONITOR", locale.text("VOLUME_LABEL")),
+        Some(DeviceEvent::MonitorMono(_)) => format!("{} MONITOR", locale.text("MONO")),
+        Some(DeviceEvent::MonitorMute(_)) => format!("{} MONITOR", locale.text("MUTE_LABEL")),
+        Some(DeviceEvent::Headphones1Trim(_)) => format!(
+            "{} {} HEADPHONES #1",
+            locale.text("VOLUME_LABEL"),
+            locale.text("POSSIBLE")
+        ),
+        Some(DeviceEvent::Headphones1Mute(_)) => {
+            format!("{} HEADPHONES #1", locale.text("MUTE_LABEL"))
+        }
+        Some(DeviceEvent::Headphones2Trim(_)) => format!(
+            "{} {} HEADPHONES #2",
+            locale.text("VOLUME_LABEL"),
+            locale.text("POSSIBLE")
+        ),
+        Some(DeviceEvent::Headphones2Mute(_)) => {
+            format!("{} HEADPHONES #2", locale.text("MUTE_LABEL"))
+        }
+        None => locale.text("UNKNOWN_PARAM").to_owned(),
     };
-    Some(format!("RX EVENT {label} [{id}] = 0x{value:02x}"))
+    Some(format!(
+        "{} {label} [{id}] = 0x{value:02x}",
+        locale.text("RX_EVENT")
+    ))
 }
 
 fn format_binary_frame(bytes: &[u8]) -> String {
@@ -459,6 +519,7 @@ async fn run_one_shot<S>(
     mut socket: tokio_tungstenite::WebSocketStream<S>,
     mut state: ControlState,
     command: ControlCommand,
+    locale: locale::Locale,
 ) -> Result<(), Box<dyn Error>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -467,7 +528,10 @@ where
     let previous_trim = state.output(source).trim.unwrap_or_default();
     let Some(action) = send_command(&mut socket, &mut state, command).await? else {
         let trim = state.output(source).trim.unwrap_or_default();
-        println!("Limite atteinte (trim {trim}/100), aucune commande envoyée.");
+        println!(
+            "{}",
+            locale.text("LIMIT").replace("{TRIM}", &trim.to_string())
+        );
         return Ok(());
     };
 
@@ -479,29 +543,33 @@ where
         let status = match action {
             ControlAction::SetMute { source, muted } => {
                 format!(
-                    "{} mute {}",
+                    "{} {} {}",
                     source.label(),
-                    if muted { "ON" } else { "OFF" }
+                    locale.text("MUTE_LABEL"),
+                    locale.text(if muted { "OUI" } else { "NON" })
                 )
             }
             ControlAction::SetMono { source, mono } => {
                 format!(
-                    "{} mono {}",
+                    "{} {} {}",
                     source.label(),
-                    if mono { "ON" } else { "OFF" }
+                    locale.text("MONO"),
+                    locale.text(if mono { "OUI" } else { "NON" })
                 )
             }
             ControlAction::SetVolume { .. } => unreachable!(),
         };
-        println!("Commande envoyée : {status}.");
+        println!("{}", locale.text("SENT").replace("{STATUS}", &status));
         return Ok(());
     };
 
     let (mut sink, mut stream) = socket.split();
-    println!(
-        "Commande envoyée : {} trim {previous_trim} → {target}/100.",
-        source.label()
+    let status = format!(
+        "{} {}: trim {previous_trim} → {target}/100",
+        source.label(),
+        locale.text("VOLUME_LABEL")
     );
+    println!("{}", locale.text("SENT").replace("{STATUS}", &status));
     let confirmation = timeout(Duration::from_secs(2), async {
         while let Some(message) = stream.next().await {
             match message? {
@@ -544,14 +612,22 @@ where
     .await;
     match confirmation {
         Ok(Ok(Some(value))) => println!(
-            "{} : {} dB (trim {value}/100).",
-            source.label(),
-            trim_to_db(value)
+            "{}",
+            locale
+                .text("CONFIRMED")
+                .replace("{SOURCE}", source.label())
+                .replace("{DB}", &trim_to_db(value).to_string())
+                .replace("{TRIM}", &value.to_string())
         ),
         Ok(Ok(None)) | Err(_) => {
-            println!("Pas de confirmation reçue (commande envoyée tout de même).")
+            println!("{}", locale.text("NO_CONFIRMATION"))
         }
-        Ok(Err(error)) => eprintln!("Erreur en attente de confirmation : {error}"),
+        Ok(Err(error)) => eprintln!(
+            "{}",
+            locale
+                .text("CONFIRMATION_ERROR")
+                .replace("{ERROR}", &error.to_string())
+        ),
     }
     Ok(())
 }
@@ -617,7 +693,7 @@ where
                                             direction,
                                             step: 1,
                                         };
-                                        if let Some(message) = command_notice(&state, command) {
+                                        if let Some(message) = command_notice(&state, command, Locale::current()) {
                                             held_arrow = None;
                                             notice = Some((message, now + Duration::from_secs(2)));
                                         } else {
@@ -643,7 +719,7 @@ where
                                             KeyCode::Enter => {
                                                 selected_source = picker_source;
                                                 picker_open = false;
-                                                notice = save_last_selected_source(selected_source).err().map(|error| (format!("impossible d’enregistrer le panneau : {error}"), now + Duration::from_secs(2)));
+                                                notice = save_last_selected_source(selected_source).err().map(|error| (Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()), now + Duration::from_secs(2)));
                                             }
                                             _ => {}
                                         }
@@ -663,7 +739,7 @@ where
                                             notice = match save_last_selected_source(source) {
                                                 Ok(()) => None,
                                                 Err(error) => Some((
-                                                    format!("impossible d’enregistrer le panneau : {error}"),
+                                                    Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()),
                                                     now + Duration::from_secs(2),
                                                 )),
                                             };
@@ -676,7 +752,7 @@ where
                                             )?;
                                         }
                                         Some(KeyInput::Command(command)) => {
-                                            if let Some(message) = command_notice(&state, command) {
+                                            if let Some(message) = command_notice(&state, command, Locale::current()) {
                                                 notice = Some((message, now + Duration::from_secs(2)));
                                             } else {
                                                 notice = None;
@@ -726,7 +802,7 @@ where
                     }
                     Some(Ok(Message::Ping(data))) => sink.send(Message::Pong(data)).await?,
                     Some(Ok(Message::Close(frame))) => {
-                        eprintln!("CueMix a fermé la connexion : {frame:?}");
+                        eprintln!("{}", Locale::current().text("CONNECTION_CLOSED").replace("{FRAME:?}", &format!("{frame:?}")));
                         break;
                     }
                     Some(Ok(_)) => {}
@@ -788,24 +864,23 @@ fn command_source(command: ControlCommand) -> OutputSource {
     }
 }
 
-fn command_notice(state: &ControlState, command: ControlCommand) -> Option<String> {
-    match command {
-        ControlCommand::AdjustVolume { source, .. } if state.output(source).trim.is_none() => Some(
-            format!("Volume {} inconnu : attente CueMix.", source.label()),
-        ),
-        ControlCommand::ToggleMute(source) if state.output(source).muted.is_none() => Some(
-            format!("Mute {} inconnu : attendez l’état CueMix.", source.label()),
-        ),
-        ControlCommand::ToggleMono(source) if !source.supports_mono() => Some(format!(
-            "Mono non disponible pour {} : paramètre CueMix non identifié.",
-            source.label()
-        )),
-        ControlCommand::ToggleMono(source) if state.output(source).mono.is_none() => Some(format!(
-            "Mono {} inconnu : attendez l’état CueMix.",
-            source.label()
-        )),
-        _ => None,
-    }
+fn command_notice(state: &ControlState, command: ControlCommand, locale: Locale) -> Option<String> {
+    let (key, source) = match command {
+        ControlCommand::AdjustVolume { source, .. } if state.output(source).trim.is_none() => {
+            ("UNKNOWN_VOLUME", source)
+        }
+        ControlCommand::ToggleMute(source) if state.output(source).muted.is_none() => {
+            ("UNKNOWN_MUTE", source)
+        }
+        ControlCommand::ToggleMono(source) if !source.supports_mono() => {
+            ("MONO_UNAVAILABLE", source)
+        }
+        ControlCommand::ToggleMono(source) if state.output(source).mono.is_none() => {
+            ("UNKNOWN_MONO", source)
+        }
+        _ => return None,
+    };
+    Some(locale.text(key).replace("{SOURCE}", source.label()))
 }
 
 fn draw_tui(
@@ -818,9 +893,9 @@ fn draw_tui(
     let output = state.output(source);
     let db = output.trim.map(trim_to_db);
     terminal.draw(|frame| {
-        ui::draw(frame, source, output, db, notice);
+        ui::draw(frame, source, output, db, notice, Locale::current());
         if let Some((true, highlighted)) = picker {
-            ui::draw_source_picker(frame, highlighted);
+            ui::draw_source_picker(frame, highlighted, Locale::current());
         }
     })?;
     Ok(())
@@ -854,23 +929,26 @@ mod tests {
     #[test]
     fn event_trace_labels_known_ids_keeps_unknown_ids_and_skips_other_frames() {
         assert_eq!(
-            format_parameter_event(&[0x04, 0x04, 0, 0x0a, 1]).as_deref(),
-            Some("RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01")
+            format_parameter_event(&[0x04, 0x04, 0, 0x0a, 1], locale::Locale::Fr).as_deref(),
+            Some("ÉVÉNEMENT MUET HEADPHONES #1 [0404000a] = 0x01")
         );
         assert_eq!(
-            format_parameter_event(&[0x04, 0x04, 0, 0x0c, 1]).as_deref(),
-            Some("RX EVENT HEADPHONES #2 MUTE [0404000c] = 0x01")
+            format_parameter_event(&[0x04, 0x04, 0, 0x0c, 1], locale::Locale::Fr).as_deref(),
+            Some("ÉVÉNEMENT MUET HEADPHONES #2 [0404000c] = 0x01")
         );
         assert_eq!(
-            format_parameter_event(&[0x13, 0x88, 0, 0x0d, 25]).as_deref(),
-            Some("RX EVENT POSSIBLE HEADPHONES #2 TRIM [1388000d] = 0x19")
+            format_parameter_event(&[0x13, 0x88, 0, 0x0d, 25], locale::Locale::Fr).as_deref(),
+            Some("ÉVÉNEMENT VOLUME POSSIBLE HEADPHONES #2 [1388000d] = 0x19")
         );
         assert_eq!(
-            format_parameter_event(&[0xaa, 0xbb, 0xcc, 0xdd, 7]).as_deref(),
-            Some("RX EVENT UNKNOWN PARAMETER [aabbccdd] = 0x07")
+            format_parameter_event(&[0xaa, 0xbb, 0xcc, 0xdd, 7], locale::Locale::Fr).as_deref(),
+            Some("ÉVÉNEMENT PARAMÈTRE INCONNU [aabbccdd] = 0x07")
         );
-        assert_eq!(format_parameter_event(&[0x04, 0x04, 0, 0x0a]), None);
-        assert_eq!(format_parameter_event(&[0; 132]), None);
+        assert_eq!(
+            format_parameter_event(&[0x04, 0x04, 0, 0x0a], locale::Locale::Fr),
+            None
+        );
+        assert_eq!(format_parameter_event(&[0; 132], locale::Locale::Fr), None);
     }
 
     #[test]
