@@ -348,6 +348,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         })
         .await;
     }
+    if matches!(mode, Mode::Interactive) {
+        show_splash().await?;
+    }
     match mode {
         Mode::Interactive => run_interactive(socket, state, initial_source).await?,
         Mode::Trace(format) => run_trace(socket, format, locale).await?,
@@ -636,6 +639,62 @@ where
                 .text("CONFIRMATION_ERROR")
                 .replace("{ERROR}", &error.to_string())
         ),
+    }
+    Ok(())
+}
+
+async fn show_splash() -> Result<(), Box<dyn Error>> {
+    let mut terminal = ratatui::init();
+    let _restore_tui = RestoreTui;
+    for frame_index in 0..20 {
+        terminal.draw(|frame| {
+            use ratatui::{
+                layout::{Alignment, Constraint, Direction, Layout},
+                style::{Color, Modifier, Style},
+                text::{Line, Span},
+                widgets::{Block, Borders, Paragraph},
+            };
+            let area = frame.area();
+            frame.render_widget(
+                Block::default().style(Style::default().bg(Color::Rgb(12, 17, 26))),
+                area,
+            );
+            let [content] = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(7)])
+                .vertical_margin(area.height.saturating_sub(7) / 2)
+                .areas(area);
+            let bars = [
+                "▁ ▂ ▄ ▆ ▄ ▂ ▁",
+                "▂ ▄ ▆ ▇ ▆ ▄ ▂",
+                "▄ ▆ ▇ ▅ ▇ ▆ ▄",
+                "▆ ▇ ▅ ▂ ▅ ▇ ▆",
+            ];
+            let wave = bars[frame_index % bars.len()];
+            let lines = vec![
+                Line::from(Span::styled(
+                    wave,
+                    Style::default().fg(Color::Rgb(73, 220, 228)),
+                )),
+                Line::from(Span::styled(
+                    "MOTU Remote",
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                Line::from(Span::styled(
+                    format!("v{}", env!("CARGO_PKG_VERSION")),
+                    Style::default().fg(Color::Rgb(137, 155, 175)),
+                )),
+            ];
+            frame.render_widget(
+                Paragraph::new(lines)
+                    .alignment(Alignment::Center)
+                    .block(Block::default().borders(Borders::NONE)),
+                content,
+            );
+        })?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(())
 }
