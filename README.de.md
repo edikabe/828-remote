@@ -27,11 +27,12 @@ mise run build
 mise run control --
 mise run control -- interactive
 mise run control -- trace
+mise run control -- trace --events
 ```
 
 ## Live-Protokoll-Trace
 
-Führe `mise run control -- trace` aus, um eine passive WebSocket-Verbindung herzustellen. Der Trace schreibt keine CueMix-Parameter und schaltet sich nicht zwischen CueMix und dessen Dienst; er gibt empfangene Binärframes hexadezimal aus. Die Rohdaten enthalten auch große, nicht direkt relevante Anzeige-/Zustandsframes. Das ist bei der Erkundung des undokumentierten Protokolls hilfreich, kann aber unübersichtlich sein.
+Führe `mise run control -- trace` aus, um eine passive WebSocket-Verbindung herzustellen. Der Trace schreibt keine CueMix-Parameter und schaltet sich nicht zwischen CueMix und dessen Dienst. Standardmäßig gibt er alle empfangenen Binärframes hexadezimal aus; `--raw` wählt diese Ansicht explizit. Für eine übersichtlichere Live-Ansicht dient `mise run control -- trace --events`: Sie zeigt Kandidaten für Parameterereignisse mit fünf Byte (`4-Byte-ID + 1-Byte-Wert`), benennt bekannte IDs und zeigt unbekannte IDs ebenfalls an. Frames anderer Längen werden in dieser Ansicht ausgeblendet. Das ist eine Heuristik auf Grundlage der beobachteten Frames, keine offizielle MOTU-Spezifikation; im Rohmodus lässt sich alles untersuchen.
 
 Auf dieser 828 erzeugten zwei Klicks auf Mute für Headphones #1 diese fünf Byte langen Zustandsereignisse:
 
@@ -40,7 +41,11 @@ Auf dieser 828 erzeugten zwei Klicks auf Mute für Headphones #1 diese fünf Byt
 04 04 00 0a 00
 ```
 
-Damit sind die HP1-Mute-ID `0404000a` und die auf diesem Gerät beobachteten Zustandswerte bestätigt. Das Programm verfolgt diesen Zustand und kann Schreibvorgänge mit derselben ID senden; deren Wirkung muss jedoch noch an der Hardware getestet werden. Eine gefilterte Live-Ansicht könnte große Frames ausblenden und unbekannte Parameter-IDs weiterhin zur Entdeckung anzeigen; der Roh-Trace sollte verfügbar bleiben.
+Damit sind die HP1-Mute-ID `0404000a` und die auf diesem Gerät beobachteten Zustandswerte bestätigt. Das Programm verfolgt diesen Zustand und kann Schreibvorgänge mit derselben ID senden; deren Wirkung muss jedoch noch an der Hardware getestet werden. Zum Beispiel bezeichnet die gefilterte Ansicht `0404000a` als `HEADPHONES #1 MUTE` und zeigt den Rohwert an; unbekannte Fünf-Byte-IDs bleiben zur Protokollentdeckung sichtbar:
+
+```text
+RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01
+```
 
 Die Trim-IDs `1388000f`/`1388000b` für Headphones #1 bleiben ungeprüfte Community-Kandidaten; laut Benutzer hat dieser Ausgang keine Mono-Steuerung. Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt, aber ihre Hardwarewirkung/Polarität und die MONITOR-Mute-ID `139b0000` sind noch nicht verifiziert. Die Einzelbefehle `mute`/`unmute` und `toggle-mono` gelten weiterhin für MONITOR; `up` und `down` sind ebenfalls verfügbar.
 

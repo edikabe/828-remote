@@ -27,11 +27,12 @@ mise run build
 mise run control --
 mise run control -- interactive
 mise run control -- trace
+mise run control -- trace --events
 ```
 
 ## Traza del protocolo en directo
 
-Ejecuta `mise run control -- trace` para conectarte como cliente WebSocket pasivo. La traza no escribe parámetros CueMix ni se interpone entre CueMix y su servicio; imprime en hexadecimal los frames binarios recibidos. La salida en bruto también incluye frames grandes de visualización/estado que no están directamente relacionados. Esto resulta útil para explorar el protocolo no documentado, aunque puede generar bastante ruido.
+Ejecuta `mise run control -- trace` para conectarte como cliente WebSocket pasivo. La traza no escribe parámetros CueMix ni se interpone entre CueMix y su servicio. De forma predeterminada imprime todos los frames binarios recibidos en hexadecimal; `--raw` selecciona explícitamente esta vista. Para una vista en directo más limpia, ejecuta `mise run control -- trace --events`: muestra candidatos a eventos de parámetros de cinco bytes (`ID de 4 bytes + valor de 1 byte`), etiqueta los ID conocidos y conserva los ID desconocidos. En este modo se ocultan los frames de otras longitudes. Es una heurística basada en los frames observados, no una especificación oficial de MOTU; usa el modo raw para inspeccionarlo todo.
 
 En esta 828, dos clics en el mute de Headphones #1 produjeron estos eventos de estado de cinco bytes:
 
@@ -40,7 +41,11 @@ En esta 828, dos clics en el mute de Headphones #1 produjeron estos eventos de e
 04 04 00 0a 00
 ```
 
-Esto confirma el ID de mute HP1 `0404000a` y los valores de estado observados en esta unidad. El programa ahora sigue ese estado y puede enviar escrituras con ese ID, pero aún falta probar en el hardware el efecto de las escrituras desde 828-remote. Una vista filtrada podría ocultar los frames grandes y mantener visibles los ID de parámetros desconocidos; la traza en bruto debería seguir disponible.
+Esto confirma el ID de mute HP1 `0404000a` y los valores de estado observados en esta unidad. El programa ahora sigue ese estado y puede enviar escrituras con ese ID, pero aún falta probar en el hardware el efecto de las escrituras desde 828-remote. Por ejemplo, la vista filtrada identifica `0404000a` como `HEADPHONES #1 MUTE` e imprime su valor en bruto, pero también conserva los eventos de cinco bytes no reconocidos para descubrir nuevos ID:
+
+```text
+RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01
+```
 
 Los ID de trim Headphones #1 `1388000f`/`1388000b` siguen siendo candidatos comunitarios sin verificar, y el usuario confirma que esta salida no tiene control mono. El usuario confirmó el ID MONITOR MONO `139a0000`, pero su efecto/polaridad física y el ID de mute MONITOR `139b0000` aún no están verificados. Los comandos puntuales `mute`/`unmute` y `toggle-mono` siguen dirigiéndose a MONITOR; también están disponibles `up` y `down`.
 

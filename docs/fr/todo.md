@@ -17,6 +17,7 @@
 - [ ] Vérifier sur la 828 la polarité, l’effet matériel et l’état initial de MONITOR MONO `139a0000` (l’identifiant lui-même est confirmé).
 - [x] Confirmer avec l’utilisateur que Headphones #1 ne possède pas de contrôle MONO ; l’interface affiche `N/A` et n’envoie aucune commande.
 - [x] Ajouter la commande passive `trace` pour afficher en hexadécimal les trames WebSocket binaires reçues.
+- [x] Ajouter le filtre optionnel `trace --events` pour les événements de paramètre candidats de cinq octets, en conservant les ID inconnus et le mode brut.
 - [x] Utiliser `trace` pendant deux bascules du mute Headphones #1 ; l’événement a été diffusé au client passif, le proxy n’a donc pas été nécessaire pour identifier l’ID.
 
 - [x] Identifier le chemin de contrôle réseau officiel : CueMix 5 via le réseau local, avec la 828 connectée en Ethernet (voir [les notes réseau](network-protocol.md)).

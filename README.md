@@ -27,11 +27,12 @@ mise run build
 mise run control --
 mise run control -- interactive
 mise run control -- trace
+mise run control -- trace --events
 ```
 
 ## Live protocol trace
 
-Run `mise run control -- trace` to connect as a passive WebSocket client. Trace does not write CueMix parameters or sit between CueMix and the service; it prints received binary frames in hexadecimal. The raw output includes unrelated bulk display/state frames as well, which is useful when exploring the undocumented protocol but can be noisy.
+Run `mise run control -- trace` to connect as a passive WebSocket client. Trace does not write CueMix parameters or sit between CueMix and the service. By default it prints every received binary frame in hexadecimal; `--raw` explicitly selects this view. For a quieter live view, use `mise run control -- trace --events`: it prints five-byte parameter-event candidates (`4-byte ID + 1-byte value`), labels known IDs, and keeps unknown IDs visible. Other frame lengths are hidden in this mode. This is a heuristic for the observed protocol, not an official MOTU specification; use raw mode to inspect everything.
 
 On this 828, clicking the Headphones #1 mute twice produced these five-byte state events:
 
@@ -40,7 +41,11 @@ On this 828, clicking the Headphones #1 mute twice produced these five-byte stat
 04 04 00 0a 00
 ```
 
-This confirms the HP1 mute parameter ID `0404000a` and the observed state values on this device. The app now tracks this state and can send writes for it, but the effect of writes from 828-remote still needs a hardware test. A filtered live view could later hide bulk frames while keeping unknown parameter IDs visible for discovery; the raw trace should remain available.
+This confirms the HP1 mute parameter ID `0404000a` and the observed state values on this device. The app now tracks this state and can send writes for it, but the effect of writes from 828-remote still needs a hardware test. For example, the filtered view labels `0404000a` as `HEADPHONES #1 MUTE` and prints the raw value, while preserving unrecognized five-byte IDs for discovery:
+
+```text
+RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01
+```
 
 The Headphones #1 trim IDs `1388000f`/`1388000b` remain community-derived and unverified, and the user confirms this output has no mono control. The user confirmed the MONITOR MONO ID `139a0000`, but its hardware effect/polarity and the MONITOR mute ID `139b0000` remain unverified. One-shot `mute`/`unmute` and `toggle-mono` still target MONITOR; one-shot `up` and `down` are also available.
 

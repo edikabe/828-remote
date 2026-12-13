@@ -27,11 +27,12 @@ mise run build
 mise run control --
 mise run control -- interactive
 mise run control -- trace
+mise run control -- trace --events
 ```
 
 ## Trace du protocole en direct
 
-Lance `mise run control -- trace` pour te connecter comme client WebSocket passif. La trace n’écrit aucun paramètre CueMix et ne s’intercale pas entre CueMix et son service ; elle affiche en hexadécimal les trames binaires reçues. La sortie brute comprend aussi des trames volumineuses d’affichage/d’état sans rapport direct, ce qui est utile pour explorer le protocole non documenté mais peut produire beaucoup de bruit.
+Lance `mise run control -- trace` pour te connecter comme client WebSocket passif. La trace n’écrit aucun paramètre CueMix et ne s’intercale pas entre CueMix et son service. Par défaut, elle affiche toutes les trames binaires reçues en hexadécimal ; `--raw` sélectionne explicitement cette vue. Pour un affichage live plus lisible, lance `mise run control -- trace --events` : il affiche les événements de paramètre candidats de cinq octets (`ID de 4 octets + valeur de 1 octet`), nomme les ID connus et conserve les ID inconnus. Les trames d’autres tailles sont masquées dans ce mode. C’est une heuristique basée sur les trames observées, pas une spécification officielle de MOTU ; la vue brute reste disponible pour tout inspecter.
 
 Sur cette 828, deux clics sur le mute Headphones #1 ont produit ces événements d’état de cinq octets :
 
@@ -40,7 +41,11 @@ Sur cette 828, deux clics sur le mute Headphones #1 ont produit ces événements
 04 04 00 0a 00
 ```
 
-Cela confirme l’identifiant mute HP1 `0404000a` et les valeurs d’état observées sur cette carte. Le programme suit maintenant cet état et peut envoyer des écritures avec cet identifiant, mais leur effet depuis 828-remote doit encore être testé sur la carte. Une vue filtrée pourrait masquer les trames volumineuses tout en laissant visibles les identifiants de paramètres inconnus ; le mode brut doit rester disponible.
+Cela confirme l’identifiant mute HP1 `0404000a` et les valeurs d’état observées sur cette carte. Le programme suit maintenant cet état et peut envoyer des écritures avec cet identifiant, mais leur effet depuis 828-remote doit encore être testé sur la carte. Par exemple, la vue filtrée nomme `0404000a` `HEADPHONES #1 MUTE` et affiche sa valeur brute, tout en conservant les événements de cinq octets non reconnus pour la découverte du protocole :
+
+```text
+RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01
+```
 
 Les trims Headphones #1 `1388000f`/`1388000b` restent des candidats communautaires non vérifiés, et l’utilisateur confirme que cette sortie n’a pas de contrôle mono. L’utilisateur a confirmé l’identifiant MONITOR MONO `139a0000`, mais son effet/polarité matériel et l’identifiant mute MONITOR `139b0000` restent à vérifier. Les commandes ponctuelles `mute`/`unmute` et `toggle-mono` ciblent toujours MONITOR ; `up` et `down` restent disponibles.
 

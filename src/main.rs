@@ -70,10 +70,16 @@ fn trim_to_db(trim: u8) -> i16 {
     -(trim as i16)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TraceFormat {
+    Raw,
+    Events,
+}
+
 #[derive(Clone, Copy)]
 enum Mode {
     Interactive,
-    Trace,
+    Trace(TraceFormat),
     Command(ControlCommand),
 }
 
@@ -114,6 +120,14 @@ impl HeldArrow {
     }
 }
 
+fn trace_format_option(argument: Option<&str>) -> Option<TraceFormat> {
+    match argument {
+        Some("--raw") => Some(TraceFormat::Raw),
+        Some("--events") => Some(TraceFormat::Events),
+        _ => None,
+    }
+}
+
 fn arrow_direction(code: KeyCode) -> Option<Direction> {
     match code {
         KeyCode::Up => Some(Direction::Louder),
@@ -142,7 +156,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .parse::<u16>()?;
     let mut serial = env::var("MOTU_SERIAL").unwrap_or_else(|_| DEFAULT_SERIAL.to_owned());
     let mut mode = None;
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--host" => host = args.next().ok_or("valeur manquante pour --host")?,
@@ -180,10 +194,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 )))
             }
             "interactive" => mode = Some(Mode::Interactive),
-            "trace" => mode = Some(Mode::Trace),
+            "trace" => {
+                let format = match trace_format_option(args.peek().map(String::as_str)) {
+                    Some(format) => {
+                        args.next();
+                        format
+                    }
+                    None => TraceFormat::Raw,
+                };
+                mode = Some(Mode::Trace(format));
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. `trace` passively prints raw WebSocket frames for diagnosis. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute when its state is known; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute when its state is known; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                 );
                 return Ok(());
             }
@@ -274,27 +297,44 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     match mode {
         Mode::Interactive => run_interactive(socket, state).await?,
-        Mode::Trace => run_trace(socket).await?,
+        Mode::Trace(format) => run_trace(socket, format).await?,
         Mode::Command(command) => run_one_shot(socket, state, command).await?,
     }
     Ok(())
 }
 
-async fn run_trace<S>(mut socket: S) -> Result<(), Box<dyn Error>>
+async fn run_trace<S>(mut socket: S, format: TraceFormat) -> Result<(), Box<dyn Error>>
 where
     S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
         + Unpin,
 {
-    println!("Capture passive des trames WebSocket reçues; Ctrl+C pour arrêter.");
+    match format {
+        TraceFormat::Raw => {
+            println!("Capture passive des trames WebSocket reçues; Ctrl+C pour arrêter.")
+        }
+        TraceFormat::Events => println!(
+            "Capture passive des événements de paramètre candidats (5 octets); Ctrl+C pour arrêter."
+        ),
+    }
     while let Some(message) = socket.next().await {
         match message? {
-            Message::Binary(data) => println!(
-                "RX BINARY ({} octets): {}",
-                data.len(),
-                format_binary_frame(&data)
-            ),
-            Message::Text(text) => println!("RX TEXT: {text}"),
+            Message::Binary(data) => match format {
+                TraceFormat::Raw => println!(
+                    "RX BINARY ({} octets): {}",
+                    data.len(),
+                    format_binary_frame(&data)
+                ),
+                TraceFormat::Events => {
+                    if let Some(event) = format_parameter_event(&data) {
+                        println!("{event}");
+                    }
+                }
+            },
+            Message::Text(text) if matches!(format, TraceFormat::Raw) => {
+                println!("RX TEXT: {text}")
+            }
+            Message::Text(_) => {}
             Message::Ping(data) => socket.send(Message::Pong(data)).await?,
             Message::Close(frame) => {
                 println!("CueMix a fermé la connexion : {frame:?}");
@@ -304,6 +344,23 @@ where
         }
     }
     Ok(())
+}
+
+fn format_parameter_event(data: &[u8]) -> Option<String> {
+    if data.len() != 5 {
+        return None;
+    }
+    let id = format_binary_frame(&data[..4]).replace(' ', "");
+    let value = data[4];
+    let label = match decode_event(data) {
+        Some(DeviceEvent::MonitorTrim(_)) => "MONITOR TRIM",
+        Some(DeviceEvent::MonitorMono(_)) => "MONITOR MONO",
+        Some(DeviceEvent::MonitorMute(_)) => "MONITOR MUTE",
+        Some(DeviceEvent::Headphones1Trim(_)) => "HEADPHONES #1 TRIM",
+        Some(DeviceEvent::Headphones1Mute(_)) => "HEADPHONES #1 MUTE",
+        None => "UNKNOWN PARAMETER",
+    };
+    Some(format!("RX EVENT {label} [{id}] = 0x{value:02x}"))
 }
 
 fn format_binary_frame(bytes: &[u8]) -> String {
@@ -317,7 +374,7 @@ fn format_binary_frame(bytes: &[u8]) -> String {
 fn required_initial_volume(mode: Mode) -> Option<OutputSource> {
     match mode {
         Mode::Interactive => Some(OutputSource::Monitor),
-        Mode::Trace => None,
+        Mode::Trace(_) => None,
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => Some(source),
         Mode::Command(_) => None,
     }
@@ -325,7 +382,7 @@ fn required_initial_volume(mode: Mode) -> Option<OutputSource> {
 
 fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
     match mode {
-        Mode::Trace => false,
+        Mode::Trace(_) => false,
         Mode::Interactive => {
             state.monitor.muted.is_none()
                 || state.monitor.mono.is_none()
@@ -719,6 +776,31 @@ mod tests {
     }
 
     #[test]
+    fn trace_format_defaults_to_raw_and_accepts_explicit_modes() {
+        assert_eq!(trace_format_option(None), None);
+        assert_eq!(trace_format_option(Some("--raw")), Some(TraceFormat::Raw));
+        assert_eq!(
+            trace_format_option(Some("--events")),
+            Some(TraceFormat::Events)
+        );
+        assert_eq!(trace_format_option(Some("--unknown")), None);
+    }
+
+    #[test]
+    fn event_trace_labels_known_ids_keeps_unknown_ids_and_skips_other_frames() {
+        assert_eq!(
+            format_parameter_event(&[0x04, 0x04, 0, 0x0a, 1]).as_deref(),
+            Some("RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01")
+        );
+        assert_eq!(
+            format_parameter_event(&[0xaa, 0xbb, 0xcc, 0xdd, 7]).as_deref(),
+            Some("RX EVENT UNKNOWN PARAMETER [aabbccdd] = 0x07")
+        );
+        assert_eq!(format_parameter_event(&[0x04, 0x04, 0, 0x0a]), None);
+        assert_eq!(format_parameter_event(&[0; 132]), None);
+    }
+
+    #[test]
     fn held_arrow_expires_after_keyboard_repeat_stops() {
         let started_at = Instant::now();
         let mut held = HeldArrow::new(OutputSource::Monitor, Direction::Louder, started_at);
@@ -733,8 +815,9 @@ mod tests {
     #[test]
     fn initial_state_waits_only_for_the_mode_required_output_data() {
         let empty = ControlState::default();
-        assert_eq!(required_initial_volume(Mode::Trace), None);
-        assert!(!needs_additional_initial_state(Mode::Trace, &empty));
+        let trace_mode = Mode::Trace(TraceFormat::Raw);
+        assert_eq!(required_initial_volume(trace_mode), None);
+        assert!(!needs_additional_initial_state(trace_mode, &empty));
         assert_eq!(
             required_initial_volume(Mode::Interactive),
             Some(OutputSource::Monitor)
