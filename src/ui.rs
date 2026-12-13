@@ -425,12 +425,13 @@ fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>
             usize::from(meter_percent_to_position(percent as u8))
         }
     });
-    let ticks = [("0", 100), ("-12", 80), ("-24", 61), ("-48", 26), ("−∞", 0)];
     for row in 0..track_height {
-        let tick_label = ticks
+        let tick_label = DB_SCALE
             .iter()
-            .find(|(_, position)| (100 - position) * (track_height - 1) / 100 == row)
-            .map_or("", |(label, _)| label);
+            .find(|(_, _, position)| {
+                (100 - usize::from(*position)) * (track_height - 1) / 100 == row
+            })
+            .map_or("", |(label, _, _)| *label);
         let row_from_bottom = track_height - 1 - row;
         let left_fill = meter_fill_eighths(positions[0], track_height, row_from_bottom);
         let right_fill = meter_fill_eighths(positions[1], track_height, row_from_bottom);
@@ -461,6 +462,14 @@ fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>
 }
 
 const VERTICAL_METER_GLYPHS: [char; 9] = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+// shortcut: compress values below −48 dB to favor active levels, retune if scale fidelity becomes important
+const DB_SCALE: [(&str, i16, u8); 5] = [
+    ("−∞", -100, 0),
+    ("-48", -48, 18),
+    ("-24", -24, 54),
+    ("-12", -12, 78),
+    ("0", 0, 100),
+];
 
 fn meter_fill_eighths(position: usize, track_height: usize, row_from_bottom: usize) -> u8 {
     let total = position * track_height * 8 / 100;
@@ -469,13 +478,16 @@ fn meter_fill_eighths(position: usize, track_height: usize, row_from_bottom: usi
 
 fn meter_percent_to_position(percent: u8) -> u8 {
     let db = i16::from(percent.min(100)) - 100;
-    match db {
-        value if value <= -100 => 0,
-        value if value <= -48 => ((value + 100) * 26 / 52) as u8,
-        value if value <= -24 => (26 + (value + 48) * 35 / 24) as u8,
-        value if value <= -12 => (61 + (value + 24) * 19 / 12) as u8,
-        value => (80 + (value + 12) * 20 / 12).min(100) as u8,
+    for pair in DB_SCALE.windows(2) {
+        let (_, lower_db, lower_position) = pair[0];
+        let (_, upper_db, upper_position) = pair[1];
+        if db <= upper_db {
+            let distance = i16::from(upper_position - lower_position);
+            let span = upper_db - lower_db;
+            return (i16::from(lower_position) + (db - lower_db) * distance / span) as u8;
+        }
     }
+    100
 }
 
 fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
@@ -1011,11 +1023,11 @@ mod tests {
     #[test]
     fn meter_decibels_use_the_non_linear_front_panel_ticks() {
         assert_eq!(meter_percent_to_position(0), 0);
-        assert_eq!(meter_percent_to_position(52), 26);
-        assert_eq!(meter_percent_to_position(76), 61);
-        assert_eq!(meter_percent_to_position(88), 80);
+        assert_eq!(meter_percent_to_position(52), 18);
+        assert_eq!(meter_percent_to_position(76), 54);
+        assert_eq!(meter_percent_to_position(88), 78);
         assert_eq!(meter_percent_to_position(100), 100);
-        assert_eq!(meter_percent_to_position(75), 59);
+        assert_eq!(meter_percent_to_position(75), 52);
         assert_ne!(meter_fill_eighths(50, 7, 3), meter_fill_eighths(52, 7, 3));
     }
 

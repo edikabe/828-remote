@@ -32,7 +32,7 @@ Three isolated captures on the user's 828 found 132-byte binary frames beginning
 | Headphones #1, left/right | 90–91 |
 | Headphones #2, left/right | 92–93 |
 
-`ff ff` was observed when a pair had no active signal; the app treats it as an empty meter. Bytes 4–5 also changed in each capture but are not assigned to an output. For non-`ff` bytes, smaller raw values produce longer bars. The UI converts the raw byte to a linear relative percentage, then provisionally estimates `dB = percentage − 100`, based on the user's observation that a 75% reading corresponded to CueMix's −25 dB. It maps that estimate to the supplied screenshot's non-linear scale: 0% (−∞), 26% (−48 dB), 61% (−24 dB), 80% (−12 dB), and 100% (0 dB). This is inferred from one level comparison and the screenshot, not an official MOTU scale. This packet layout is user-observed, not an official MOTU specification.
+`ff ff` was observed when a pair had no active signal; the app treats it as an empty meter. Bytes 4–5 also changed in each capture but are not assigned to an output. For non-`ff` bytes, smaller raw values produce longer bars. The UI converts the raw byte to a linear relative percentage, then provisionally estimates `dB = percentage − 100`, based on the user's observation that a 75% reading corresponded to CueMix's −25 dB. It places that estimate on a non-linear scale inspired by the screenshot, deliberately giving more vertical space to higher levels: 0% (−∞), 18% (−48 dB), 54% (−24 dB), 78% (−12 dB), and 100% (0 dB). This visual mapping is approximate, not an official MOTU scale. This packet layout is user-observed, not an official MOTU specification.
 
 ## Parameters currently used
 
