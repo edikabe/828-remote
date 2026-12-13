@@ -6,6 +6,7 @@
 - [x] Permitir configurar el host, el puerto y el número de serie mediante opciones CLI o variables de entorno.
 - [x] Añadir un modo interactivo con teclado, visualización del nivel MONITOR y un paso amplio de 3 dB con Mayús+Flecha.
 - [x] Sustituir el estado de una sola línea por un carrusel Ratatui compacto y centrado para MONITOR, HEADPHONES #1 y HEADPHONES #2, con pantalla LCD inspirada en la 828 e indicador de dB con arco cian para el ajuste de volumen (no es un medidor de audio), seguimiento MUTE por salida (ID HP1 `0404000a` y HP2 `0404000c` confirmados por traza) y MONO de MONITOR; los mutes de auriculares solo se alternan con estado conocido, HP1 no tiene control MONO y por ahora no se conoce ningún mapping MONO para HP2.
+- [x] Guardar la última salida seleccionada como estado local en `$XDG_STATE_HOME/remote-828/last-output` o en el directorio de estado alternativo del sistema y restaurarla al iniciar; usar MONITOR si aún no hay estado guardado.
 - [x] Verificar empíricamente en CueMix la conversión MONITOR usada por el programa: trim 0–100 mostrado como 0 a −100 dB (correspondencia comunicada por el usuario, no oficial).
 - [x] Añadir los comandos `mute` / `unmute` y la tecla interactiva `m` para el mute MONITOR.
 - [ ] Verificar en la 828 la polaridad, el estado inicial y el efecto real del ID mute `139b0000`.

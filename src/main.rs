@@ -1,4 +1,5 @@
 mod command;
+mod preferences;
 mod protocol;
 mod ui;
 
@@ -8,6 +9,7 @@ use command::{
 };
 use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use preferences::{load_last_selected_source, save_last_selected_source};
 use protocol::{Event as DeviceEvent, decode_event, encode_action};
 use std::{
     env,
@@ -206,7 +208,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute when its state is known; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. The interactive carousel restores the last selected output (defaults to MONITOR). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute when its state is known; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                 );
                 return Ok(());
             }
@@ -221,6 +223,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("host et numéro de série doivent être renseignés sans slash".into());
     }
     let mode = mode.unwrap_or(Mode::Interactive);
+    let initial_source = match mode {
+        Mode::Interactive => load_last_selected_source(),
+        _ => OutputSource::Monitor,
+    };
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
     println!("Connexion à CueMix 5 : {url}");
     let (mut socket, _) = connect_async(&url).await?;
@@ -296,7 +302,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await;
     }
     match mode {
-        Mode::Interactive => run_interactive(socket, state).await?,
+        Mode::Interactive => run_interactive(socket, state, initial_source).await?,
         Mode::Trace(format) => run_trace(socket, format).await?,
         Mode::Command(command) => run_one_shot(socket, state, command).await?,
     }
@@ -553,6 +559,7 @@ where
 async fn run_interactive<S>(
     socket: tokio_tungstenite::WebSocketStream<S>,
     mut state: ControlState,
+    initial_source: OutputSource,
 ) -> Result<(), Box<dyn Error>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -564,7 +571,7 @@ where
     let mut hold_ticker = interval(HOLD_TICKER_INTERVAL);
     hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     hold_ticker.tick().await;
-    let mut selected_source = OutputSource::Monitor;
+    let mut selected_source = initial_source;
     let mut held_arrow: Option<HeldArrow> = None;
     let mut notice: Option<(String, Instant)> = None;
     draw_tui(&mut terminal, &state, selected_source, None)?;
@@ -629,8 +636,19 @@ where
                                         Some(KeyInput::Quit) => break,
                                         Some(KeyInput::SelectSource(source)) => {
                                             selected_source = source;
-                                            notice = None;
-                                            draw_tui(&mut terminal, &state, selected_source, None)?;
+                                            notice = match save_last_selected_source(source) {
+                                                Ok(()) => None,
+                                                Err(error) => Some((
+                                                    format!("impossible d’enregistrer le panneau : {error}"),
+                                                    now + Duration::from_secs(2),
+                                                )),
+                                            };
+                                            draw_tui(
+                                                &mut terminal,
+                                                &state,
+                                                selected_source,
+                                                notice.as_ref().map(|(message, _)| message.as_str()),
+                                            )?;
                                         }
                                         Some(KeyInput::Command(command)) => {
                                             if let Some(message) = command_notice(&state, command) {

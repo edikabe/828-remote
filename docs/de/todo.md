@@ -6,6 +6,7 @@
 - [x] Host, Port und Geräteseriennummer über CLI-Optionen oder Umgebungsvariablen konfigurierbar machen.
 - [x] Interaktiven Tastaturmodus mit MONITOR-Pegelanzeige und großem Schritt von 3 dB über Umschalt+Pfeil hinzufügen.
 - [x] Die einzeilige Anzeige durch ein kompaktes, zentriertes Ratatui-Karussell für MONITOR, HEADPHONES #1 und HEADPHONES #2 ersetzen, mit einer vom 828-Frontdisplay inspirierten LCD-Anzeige und einer cyanfarbenen Teilkreisanzeige in dB für die Lautstärkeeinstellung (kein Audio-Meter), MUTE-Status je Ausgang (HP1-ID `0404000a` und HP2-ID `0404000c` per Trace bestätigt) und MONO-Steuerung für MONITOR; Kopfhörer-Mute kann nur bei bekanntem Zustand umgeschaltet werden, HP1 hat keine MONO-Steuerung und eine HP2-MONO-Zuordnung ist derzeit nicht bekannt.
+- [x] Den zuletzt ausgewählten Ausgang als lokalen Status in `$XDG_STATE_HOME/remote-828/last-output` oder im plattformspezifischen Statusverzeichnis speichern und beim Start wiederherstellen; falls kein gespeicherter Status existiert, mit MONITOR starten.
 - [x] Die vom Programm verwendete MONITOR-Umrechnung empirisch in CueMix prüfen: Trim 0–100 wird als 0 bis −100 dB angezeigt (vom Benutzer berichtete, inoffizielle Zuordnung).
 - [x] `mute`- / `unmute`-Befehle und interaktive Taste `m` für MONITOR-Mute hinzufügen.
 - [ ] Polarität, Anfangszustand und tatsächliche Wirkung der Mute-ID `139b0000` auf der 828 prüfen.
