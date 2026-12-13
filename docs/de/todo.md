@@ -4,7 +4,8 @@
 
 - [x] Das lokale Kommunikationsprotokoll mit CueMix 5 dokumentieren: [Protokollnotizen](cuemix-protocol.md).
 - [x] Host, Port und Geräteseriennummer über CLI-Optionen oder Umgebungsvariablen konfigurierbar machen.
-- [x] Interaktiven Tastaturmodus mit MONITOR-Trim-Anzeige und großem Schritt von 3 Trim-Einheiten über Umschalt+Pfeil hinzufügen.
+- [x] Interaktiven Tastaturmodus mit MONITOR-Pegelanzeige und großem Schritt von 3 dB über Umschalt+Pfeil hinzufügen.
+- [x] Die einzeilige Anzeige durch eine kompakte, zentrierte Ratatui-Oberfläche ersetzen: drehbarer MONITOR-Lautstärkeregler, gut sichtbare dB-Anzeige und MUTE-/MONO-Zustand.
 - [x] Die vom Programm verwendete MONITOR-Umrechnung empirisch in CueMix prüfen: Trim 0–100 wird als 0 bis −100 dB angezeigt (vom Benutzer berichtete, inoffizielle Zuordnung).
 - [x] `mute`- / `unmute`-Befehle und interaktive Taste `m` für MONITOR-Mute hinzufügen.
 - [ ] Polarität, Anfangszustand und tatsächliche Wirkung der Mute-ID `139b0000` auf der 828 prüfen.

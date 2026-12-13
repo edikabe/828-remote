@@ -8,7 +8,7 @@ Las responsabilidades deben mantenerse separadas: el mando físico no debe conoc
 
 El prototipo `828-remote` es un programa Rust que se ejecuta en el ordenador donde funciona CueMix 5. Se conecta al WebSocket local de CueMix y controla el trim MONITOR. También ofrece controles de Mute y MONO cuyos identificadores están documentados, pero cuyos efectos en el hardware aún deben validarse.
 
-El código está separado por responsabilidades: `src/command.rs` define el enum `ControlCommand`, el estado de control y el trait síncrono `Command`, que aplica una intención y puede producir una acción abstracta. El analizador de CLI y el decodificador del teclado traducen sus activadores al mismo enum; ninguno construye tramas. `src/protocol.rs` centraliza los identificadores CueMix con nombre, la codificación de acciones y la decodificación de eventos. `src/main.rs` coordina los activadores, el transporte WebSocket y la interfaz de terminal. Así, una futura entrada de red podrá llamar a la misma capa de comandos sin depender del teclado ni del protocolo binario.
+El código está separado por responsabilidades: `src/command.rs` define el enum `ControlCommand`, el estado de control y el trait síncrono `Command`, que aplica una intención y puede producir una acción abstracta. El analizador de CLI y el decodificador del teclado traducen sus activadores al mismo enum; ninguno construye tramas. `src/protocol.rs` centraliza los identificadores CueMix con nombre, la codificación de acciones y la decodificación de eventos. `src/main.rs` coordina los activadores, el transporte WebSocket y los eventos del teclado; `src/ui.rs` dibuja la interfaz Ratatui de control compacta y centrada. Así, una futura entrada de red podrá llamar a la misma capa de comandos sin depender del teclado ni del protocolo binario.
 
 El usuario confirmó el ID MONITOR MONO `139a0000`. Su efecto en el hardware, la polaridad y el estado inicial recibido aún deben verificarse; el ID Mute `139b0000` tampoco está validado.
 
@@ -16,7 +16,7 @@ El usuario confirmó el ID MONITOR MONO `139a0000`. Su efecto en el hardware, la
 
 ### 1. Interfaces de comandos
 
-- **CLI local (existente):** parámetros de conexión, modo interactivo y comandos puntuales (`up`, `down`, `mute`, `unmute`). Presenta al usuario el estado y los errores.
+- **CLI local (existente):** parámetros de conexión, comandos puntuales (`up`, `down`, `mute`, `unmute`) e interfaz Ratatui compacta y centrada con un gran dial giratorio MONITOR, lectura destacada en dB y estados MUTE/MONO. Presenta al usuario el estado y los errores.
 - **API de red (futura):** recibe comandos del mando ESP32 y devuelve el estado útil. Expone operaciones de dominio estables, no IDs CueMix ni bytes del protocolo.
 - Las interfaces llaman a la capa de control; no se comunican directamente con el WebSocket de CueMix.
 

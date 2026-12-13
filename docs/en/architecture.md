@@ -8,7 +8,7 @@ Responsibilities should remain separate: the physical remote must not know CueMi
 
 The `828-remote` prototype is a Rust program that runs on the computer where CueMix 5 is running. It connects to CueMix's local WebSocket and controls the MONITOR trim. It also offers Mute and MONO controls whose parameter IDs are documented, but whose hardware effects still need validation.
 
-Code is separated by responsibility: `src/command.rs` defines the `ControlCommand` enum, control state, and synchronous `Command` trait, which applies an intent and may produce an abstract action. The CLI parser and keyboard decoder translate their triggers into the same enum; neither constructs protocol frames. `src/protocol.rs` centralizes named CueMix parameter IDs, action encoding, and event decoding. `src/main.rs` orchestrates triggers, the WebSocket transport, and the terminal interface. A future network input can therefore call the same command layer without depending on keyboard input or the binary protocol.
+Code is separated by responsibility: `src/command.rs` defines the `ControlCommand` enum, control state, and synchronous `Command` trait, which applies an intent and may produce an abstract action. The CLI parser and keyboard decoder translate their triggers into the same enum; neither constructs protocol frames. `src/protocol.rs` centralizes named CueMix parameter IDs, action encoding, and event decoding. `src/main.rs` orchestrates triggers, WebSocket transport, and terminal input/events; `src/ui.rs` renders the compact, centered Ratatui monitor interface. A future network input can therefore call the same command layer without depending on keyboard input or the binary protocol.
 
 The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, polarity, and initial reported state still need verification; Mute ID `139b0000` is also unverified.
 
@@ -16,7 +16,7 @@ The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, p
 
 ### 1. Command interfaces
 
-- **Local CLI (existing):** connection settings, interactive mode, and one-shot commands (`up`, `down`, `mute`, `unmute`). Presents state and errors to the user.
+- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui mode with a rotating MONITOR volume knob, prominent dB readout, and MUTE/MONO state. Presents state and errors to the user.
 - **Network API (future):** receives commands from the ESP32 remote and returns useful state. It exposes stable domain operations, not CueMix IDs or protocol bytes.
 - Interfaces call the control layer; they do not talk to the CueMix WebSocket directly.
 

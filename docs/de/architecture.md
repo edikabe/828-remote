@@ -8,7 +8,7 @@ Die Zuständigkeiten sollen getrennt bleiben: Die physische Fernbedienung kennt 
 
 Der Prototyp `828-remote` ist ein Rust-Programm, das auf dem Computer läuft, auf dem CueMix 5 ausgeführt wird. Es verbindet sich mit CueMix' lokalem WebSocket und steuert den MONITOR-Trim. Außerdem bietet es Mute- und MONO-Steuerungen mit dokumentierten Parameter-IDs, deren Hardwarewirkung jedoch noch überprüft werden muss.
 
-Der Code ist nach Zuständigkeiten aufgeteilt: `src/command.rs` definiert das Enum `ControlCommand`, den Steuerzustand und das synchrone Trait `Command`, das eine Absicht anwendet und gegebenenfalls eine abstrakte Aktion erzeugt. Der CLI-Parser und der Tastaturdecoder übersetzen ihre Auslöser in dasselbe Enum; keiner von beiden erstellt Protokollframes. `src/protocol.rs` zentralisiert benannte CueMix-Parameter-IDs, die Aktionskodierung und die Ereignisdekodierung. `src/main.rs` koordiniert Auslöser, WebSocket-Transport und Terminaloberfläche. Eine zukünftige Netzwerkquelle kann daher dieselbe Befehlsschicht verwenden, ohne von Tastatureingaben oder dem Binärprotokoll abhängig zu sein.
+Der Code ist nach Zuständigkeiten aufgeteilt: `src/command.rs` definiert das Enum `ControlCommand`, den Steuerzustand und das synchrone Trait `Command`, das eine Absicht anwendet und gegebenenfalls eine abstrakte Aktion erzeugt. Der CLI-Parser und der Tastaturdecoder übersetzen ihre Auslöser in dasselbe Enum; keiner von beiden erstellt Protokollframes. `src/protocol.rs` zentralisiert benannte CueMix-Parameter-IDs, die Aktionskodierung und die Ereignisdekodierung. `src/main.rs` koordiniert Auslöser, WebSocket-Transport und Tastaturereignisse; `src/ui.rs` zeichnet die kompakte, zentrierte Ratatui-Monitoroberfläche. Eine zukünftige Netzwerkquelle kann daher dieselbe Befehlsschicht verwenden, ohne von Tastatureingaben oder dem Binärprotokoll abhängig zu sein.
 
 Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Polarität und übermittelter Anfangszustand müssen noch geprüft werden; auch die Mute-ID `139b0000` ist nicht validiert.
 
@@ -16,7 +16,7 @@ Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Pol
 
 ### 1. Befehlsschnittstellen
 
-- **Lokale CLI (vorhanden):** Verbindungseinstellungen, interaktiver Modus und Einzelbefehle (`up`, `down`, `mute`, `unmute`). Zeigt Zustand und Fehler an.
+- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompakter, zentrierter Ratatui-Modus mit drehbarem MONITOR-Lautstärkeregler, gut sichtbarer dB-Anzeige und MUTE-/MONO-Zustand. Zeigt Zustand und Fehler an.
 - **Netzwerk-API (zukünftig):** Nimmt Befehle von der ESP32-Fernbedienung entgegen und gibt relevante Zustände zurück. Sie bietet stabile Fachoperationen statt CueMix-IDs oder Protokollbytes.
 - Schnittstellen rufen die Steuerschicht auf; sie kommunizieren nicht direkt mit dem CueMix-WebSocket.
 

@@ -4,7 +4,8 @@
 
 - [x] Documenter le protocole de communication local avec CueMix 5 : [notes de protocole](cuemix-protocol.md).
 - [x] Configurer l’hôte, le port et le numéro de série avec les options CLI ou des variables d’environnement.
-- [x] Ajouter un mode interactif au clavier avec retour du trim MONITOR et pas large de 3 unités trim via Maj+flèche.
+- [x] Ajouter un mode interactif au clavier avec affichage du niveau MONITOR et pas large de 3 dB via Maj+flèche.
+- [x] Remplacer l’affichage sur une ligne par une interface Ratatui compacte et centrée : commande de volume MONITOR rotative, affichage des dB bien visible et état MUTE/MONO.
 - [x] Vérifier empiriquement dans CueMix la conversion MONITOR utilisée par le programme : trim 0–100 affiché comme 0 à −100 dB (correspondance rapportée par l’utilisateur, non officielle).
 - [x] Ajouter les commandes `mute` / `unmute` et la bascule interactive `m` pour le mute MONITOR.
 - [ ] Vérifier sur la 828 la polarité, l’état initial et l’effet réel de l’identifiant mute `139b0000`.

@@ -17,7 +17,7 @@ Muchas gracias al proyecto comunitario [CueMix-Bridge](https://github.com/RadekP
 
 ## Primer paso: prototipo local en Rust
 
-El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo se llama `remote-828` porque Rust no permite que los nombres de paquete comiencen con un número. Si no se especifica ningún comando, el programa inicia en modo interactivo: ↑ sube el nivel MONITOR 1 dB, ↓ lo baja y Mayús+↑/↓ cambia el nivel 3 dB. Pulsa `m` para alternar el mute de MONITOR, `o` para alternar MONITOR entre mono y estéreo, y `q` o Esc para salir. La pantalla muestra el nivel en dB, el trim bruto de CueMix (0–100) y el estado de Mute/Mono (ON/OFF, o `?` si se desconoce).
+El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo se llama `remote-828` porque Rust no permite que los nombres de paquete comiencen con un número. Si no se especifica ningún comando, abre una interfaz MONITOR Ratatui compacta y centrada con un mando de volumen giratorio, lectura dB destacada y estado de Mute/Mono (ON/OFF o `?` si se desconoce). ↑/↓ ajusta el nivel 1 dB; cuando el terminal informa de la repetición de tecla, mantenerla repite cada 250 ms y acelera hasta pasos de 2/3/5 dB después de 1/3/5 segundos. Mayús+↑/↓ ajusta 3 dB. Pulsa `m` para alternar el mute de MONITOR, `o` para alternar MONITOR entre mono y estéreo, y `q` o Esc para salir.
 
 El usuario confirmó empíricamente en su 828 la correspondencia `dB = -trim`. Es una observación, no una especificación oficial del protocolo MOTU.
 

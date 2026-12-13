@@ -17,7 +17,7 @@ Ein großes Dankeschön an das Community-Projekt [CueMix-Bridge](https://github.
 
 ## Erster Schritt: lokaler Rust-Prototyp
 
-Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das Cargo-Paket heißt `remote-828`, da Rust keine Paketnamen erlaubt, die mit einer Ziffer beginnen. Ohne angegebenen Befehl startet das Programm im interaktiven Modus: ↑ erhöht den MONITOR-Pegel um 1 dB, ↓ verringert ihn, und Umschalt+↑/↓ ändert den Pegel um 3 dB. Mit `m` wird MONITOR-Mute umgeschaltet, mit `o` MONITOR zwischen Mono und Stereo, und mit `q` oder Esc wird das Programm beendet. Die Anzeige zeigt den Pegel in dB, den CueMix-Rohwert (Trim 0–100) und den Mute-/Mono-Status (ON/OFF oder `?`, wenn unbekannt).
+Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das Cargo-Paket heißt `remote-828`, da Rust keine Paketnamen erlaubt, die mit einer Ziffer beginnen. Ohne angegebenen Befehl öffnet es eine kompakte, zentrierte Ratatui-MONITOR-Oberfläche mit drehbarem Lautstärkeregler, gut sichtbarer dB-Anzeige und Mute-/Mono-Status (ON/OFF oder `?`, wenn unbekannt). ↑/↓ ändert den Pegel um 1 dB; sobald das Terminal eine Tastenwiederholung meldet, wird beim Halten alle 250 ms wiederholt und nach 1/3/5 Sekunden auf 2/3/5 dB beschleunigt. Umschalt+↑/↓ ändert den Pegel um 3 dB. Mit `m` wird MONITOR-Mute umgeschaltet, mit `o` MONITOR zwischen Mono und Stereo, und mit `q` oder Esc wird das Programm beendet.
 
 Der Benutzer hat die Zuordnung `dB = -trim` auf seiner 828 empirisch bestätigt. Sie ist eine Beobachtung und keine offizielle MOTU-Protokollspezifikation.
 

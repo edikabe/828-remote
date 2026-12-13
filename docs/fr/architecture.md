@@ -8,7 +8,7 @@ Les responsabilités doivent rester séparées : la télécommande physique ne c
 
 Le prototype `828-remote` est un programme Rust lancé sur l’ordinateur où fonctionne CueMix 5. Il se connecte au WebSocket local de CueMix et contrôle le trim MONITOR. Il propose aussi des contrôles Mute et MONO dont les identifiants sont documentés, mais dont l’effet matériel reste à valider.
 
-Le code est réparti par responsabilité : `src/command.rs` définit l’enum `ControlCommand`, l’état de contrôle et le trait synchrone `Command`, qui applique une intention et produit éventuellement une action abstraite. Le parseur CLI et le décodeur clavier traduisent leurs déclencheurs en cette même enum ; ils ne construisent pas de trames. `src/protocol.rs` centralise les identifiants CueMix nommés, l’encodage des actions et le décodage des événements. `src/main.rs` orchestre les déclencheurs, le transport WebSocket et l’interface terminal. Ainsi, une future source réseau pourra appeler la même couche de commandes sans dépendre des touches ni du protocole binaire.
+Le code est réparti par responsabilité : `src/command.rs` définit l’enum `ControlCommand`, l’état de contrôle et le trait synchrone `Command`, qui applique une intention et produit éventuellement une action abstraite. Le parseur CLI et le décodeur clavier traduisent leurs déclencheurs en cette même enum ; ils ne construisent pas de trames. `src/protocol.rs` centralise les identifiants CueMix nommés, l’encodage des actions et le décodage des événements. `src/main.rs` orchestre les déclencheurs, le transport WebSocket et les événements clavier ; `src/ui.rs` dessine l’interface de contrôle Ratatui compacte et centrée. Ainsi, une future source réseau pourra appeler la même couche de commandes sans dépendre des touches ni du protocole binaire.
 
 L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son effet matériel, sa polarité et l’état initial transmis restent à valider sur la carte ; le mute `139b0000` reste lui aussi non validé.
 
@@ -16,7 +16,7 @@ L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son e
 
 ### 1. Interfaces de commande
 
-- **CLI locale (existante)** : paramètres de connexion, lancement interactif, commandes ponctuelles (`up`, `down`, `mute`, `unmute`). Présente les états et les erreurs à l’utilisateur.
+- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et interface Ratatui compacte et centrée avec une commande de volume MONITOR rotative, l’affichage des dB et l’état MUTE/MONO. Présente les états et les erreurs à l’utilisateur.
 - **API réseau (future)** : reçoit des commandes de la télécommande ESP32 et retourne l’état utile. Elle expose des opérations métier stables, pas des identifiants CueMix ni des octets de protocole.
 - Les interfaces appellent la couche de contrôle ; elles ne parlent pas directement au WebSocket CueMix.
 

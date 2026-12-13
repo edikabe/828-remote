@@ -1,19 +1,16 @@
 mod command;
 mod protocol;
+mod ui;
 
 use command::{
     Command as _, ControlAction, ControlCommand, ControlState, Direction, MAX_MONITOR_TRIM,
 };
-use crossterm::{
-    event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers},
-    terminal::{disable_raw_mode, enable_raw_mode},
-};
+use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::{Sink, SinkExt, StreamExt};
 use protocol::{Event as DeviceEvent, decode_event, encode_action};
 use std::{
     env,
     error::Error,
-    io::{self, Write},
     time::{Duration, Instant},
 };
 use tokio::time::{MissedTickBehavior, interval, timeout};
@@ -57,16 +54,10 @@ enum KeyInput {
     Quit,
 }
 
-struct RawMode;
-impl RawMode {
-    fn enable() -> Result<Self, Box<dyn Error>> {
-        enable_raw_mode()?;
-        Ok(Self)
-    }
-}
-impl Drop for RawMode {
+struct RestoreTui;
+impl Drop for RestoreTui {
     fn drop(&mut self) {
-        let _ = disable_raw_mode();
+        ratatui::restore();
     }
 }
 fn trim_to_db(trim: u8) -> i16 {
@@ -344,15 +335,16 @@ async fn run_interactive<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let raw_mode = RawMode::enable()?;
+    let mut terminal = ratatui::init();
+    let _restore_tui = RestoreTui;
     let mut events = EventStream::new();
     let (mut sink, mut stream) = socket.split();
     let mut hold_ticker = interval(HOLD_TICKER_INTERVAL);
     hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     hold_ticker.tick().await;
     let mut held_arrow: Option<HeldArrow> = None;
-    println!("↑/↓ +/-1 dB (maintenir: accélère)\nMaj+↑/↓ +/-3 dB; m mute; o mono\nq/Esc: quitter");
-    render_status(state)?;
+    let mut notice: Option<(String, Instant)> = None;
+    draw_tui(&mut terminal, state, None)?;
 
     loop {
         tokio::select! {
@@ -387,6 +379,7 @@ where
                                             held.observe_repeat(now);
                                         }
                                     } else {
+                                        notice = None;
                                         held_arrow = Some(HeldArrow::new(direction, now));
                                         send_command(
                                             &mut sink,
@@ -394,7 +387,7 @@ where
                                             ControlCommand::AdjustMonitor(direction, 1),
                                         )
                                         .await?;
-                                        render_status(state)?;
+                                        draw_tui(&mut terminal, state, None)?;
                                     }
                                 } else if key.kind == KeyEventKind::Press {
                                     held_arrow = None;
@@ -402,16 +395,21 @@ where
                                         Some(KeyInput::Quit) => break,
                                         Some(KeyInput::Command(command)) => {
                                             let unknown_state_notice = match command {
-                                                ControlCommand::ToggleMute if state.muted.is_none() => Some("Mute inconnu : changez le mute dans CueMix pour synchroniser l’état."),
-                                                ControlCommand::ToggleMono if state.mono.is_none() => Some("MONO inconnu : changez le réglage dans CueMix pour synchroniser l’état."),
+                                                ControlCommand::ToggleMute if state.muted.is_none() => Some("Mute inconnu : changez le mute dans CueMix."),
+                                                ControlCommand::ToggleMono if state.mono.is_none() => Some("MONO inconnu : changez le réglage dans CueMix."),
                                                 _ => None,
                                             };
-                                            if let Some(notice) = unknown_state_notice {
-                                                unknown_notice(notice).await?;
+                                            if let Some(message) = unknown_state_notice {
+                                                notice = Some((message.to_owned(), now + Duration::from_secs(2)));
                                             } else {
+                                                notice = None;
                                                 send_command(&mut sink, &mut state, command).await?;
                                             }
-                                            render_status(state)?;
+                                            draw_tui(
+                                                &mut terminal,
+                                                state,
+                                                notice.as_ref().map(|(message, _)| message.as_str()),
+                                            )?;
                                         }
                                         None => {}
                                     }
@@ -419,7 +417,13 @@ where
                             }
                         }
                     }
-                    Some(Ok(TerminalEvent::Resize(_, _))) => render_status(state)?,
+                    Some(Ok(TerminalEvent::Resize(_, _))) => {
+                        draw_tui(
+                            &mut terminal,
+                            state,
+                            notice.as_ref().map(|(message, _)| message.as_str()),
+                        )?;
+                    }
                     Some(Ok(_)) => {}
                     Some(Err(error)) => return Err(Box::new(error)),
                     None => break,
@@ -434,7 +438,11 @@ where
                             Some(DeviceEvent::MonitorMute(value)) => update_switch(&mut state.muted, value),
                             _ => {}
                         }
-                        render_status(state)?;
+                        draw_tui(
+                            &mut terminal,
+                            state,
+                            notice.as_ref().map(|(message, _)| message.as_str()),
+                        )?;
                     }
                     Some(Ok(Message::Ping(data))) => sink.send(Message::Pong(data)).await?,
                     Some(Ok(Message::Close(frame))) => {
@@ -448,6 +456,11 @@ where
             }
             _ = hold_ticker.tick() => {
                 let now = Instant::now();
+                let mut redraw = false;
+                if notice.as_ref().is_some_and(|(_, expires_at)| now >= *expires_at) {
+                    notice = None;
+                    redraw = true;
+                }
                 if held_arrow.is_some_and(|held| !held.is_active(now)) {
                     held_arrow = None;
                 }
@@ -463,89 +476,29 @@ where
                 });
                 if let Some(command) = repeat_command {
                     send_command(&mut sink, &mut state, command).await?;
-                    render_status(state)?;
+                    redraw = true;
+                }
+                if redraw {
+                    draw_tui(
+                        &mut terminal,
+                        state,
+                        notice.as_ref().map(|(message, _)| message.as_str()),
+                    )?;
                 }
             }
         }
     }
 
     let _ = sink.close().await;
-    drop(raw_mode);
-    println!("\nMode interactif terminé.");
     Ok(())
 }
-async fn unknown_notice(message: &str) -> io::Result<()> {
-    write_terminal_line(message)?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+fn draw_tui(
+    terminal: &mut ratatui::DefaultTerminal,
+    state: ControlState,
+    notice: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    terminal.draw(|frame| ui::draw(frame, state, trim_to_db(state.trim), notice))?;
     Ok(())
-}
-fn status_text(state: ControlState) -> String {
-    let status = |value| match value {
-        Some(true) => "ON",
-        Some(false) => "OFF",
-        None => "?",
-    };
-    format!(
-        "MONITOR: {}dB | Mute {} | Mono {}",
-        trim_to_db(state.trim),
-        status(state.muted),
-        status(state.mono)
-    )
-}
-fn compact_status_text(state: ControlState) -> String {
-    let status = |value| match value {
-        Some(true) => "ON",
-        Some(false) => "OFF",
-        None => "?",
-    };
-    format!(
-        "MON: {}dB | M:{} O:{}",
-        trim_to_db(state.trim),
-        status(state.muted),
-        status(state.mono)
-    )
-}
-fn minimal_status_text(state: ControlState) -> String {
-    let status = |value| match value {
-        Some(true) => "ON",
-        Some(false) => "OFF",
-        None => "?",
-    };
-    format!(
-        "MON {}dB M:{} O:{}",
-        trim_to_db(state.trim),
-        status(state.muted),
-        status(state.mono)
-    )
-}
-fn status_line(state: ControlState, width: u16) -> String {
-    let available = usize::from(width.saturating_sub(1));
-    let full = status_text(state);
-    let compact = compact_status_text(state);
-    let minimal = minimal_status_text(state);
-    let text = if full.chars().count() <= available {
-        full
-    } else if compact.chars().count() <= available {
-        compact
-    } else {
-        minimal
-    };
-    fit_terminal_line(&text, width)
-}
-fn fit_terminal_line(text: &str, width: u16) -> String {
-    text.chars()
-        .take(usize::from(width.saturating_sub(1)))
-        .collect()
-}
-fn write_terminal_line(text: &str) -> io::Result<()> {
-    let width = crossterm::terminal::size()?.0;
-    print!("\r\x1b[2K{}", fit_terminal_line(text, width));
-    io::stdout().flush()
-}
-fn render_status(state: ControlState) -> io::Result<()> {
-    let width = crossterm::terminal::size()?.0;
-    print!("\r\x1b[2K{}", status_line(state, width));
-    io::stdout().flush()
 }
 
 #[cfg(test)]
@@ -572,24 +525,6 @@ mod tests {
         assert_eq!(hold_step(Duration::from_secs(3)), 3);
         assert_eq!(hold_step(Duration::from_millis(4_999)), 3);
         assert_eq!(hold_step(Duration::from_secs(5)), 5);
-    }
-
-    #[test]
-    fn status_line_is_clipped_before_terminal_autowrap() {
-        let state = ControlState {
-            trim: 59,
-            muted: Some(true),
-            mono: Some(true),
-        };
-        assert!(!status_text(state).contains("/100"));
-        assert!(!compact_status_text(state).contains("/100"));
-        for width in [1, 20, 24, 40, 52, 80] {
-            let visible = status_line(state, width);
-            assert!(visible.chars().count() < usize::from(width));
-            assert!(!visible.contains('\n'));
-        }
-        assert!(status_line(state, 25).contains("M:ON O:ON"));
-        assert!(status_line(state, 40).contains("Mute ON | Mono ON"));
     }
 
     #[test]
