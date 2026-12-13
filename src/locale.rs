@@ -463,6 +463,15 @@ impl Locale {
                 ],
             ),
             (
+                "VOLUME_UNAVAILABLE",
+                [
+                    "Volume adjustment is not available for {SOURCE}: mapping not verified.",
+                    "Réglage du volume non disponible pour {SOURCE} : mapping non vérifié.",
+                    "El ajuste del volumen no está disponible para {SOURCE}: mapping no verificado.",
+                    "Lautstärkeregelung für {SOURCE} nicht verfügbar: Mapping nicht verifiziert.",
+                ],
+            ),
+            (
                 "UNKNOWN_VOLUME",
                 [
                     "Volume for {SOURCE} is unknown; waiting for CueMix.",

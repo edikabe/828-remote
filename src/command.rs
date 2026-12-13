@@ -42,6 +42,10 @@ impl OutputSource {
         matches!(self, Self::Monitor)
     }
 
+    pub const fn has_volume_mapping(self) -> bool {
+        matches!(self, Self::Monitor | Self::Headphones1 | Self::Headphones2)
+    }
+
     pub const fn has_mute_mapping(self) -> bool {
         matches!(self, Self::Monitor | Self::Headphones1 | Self::Headphones2)
     }
@@ -50,6 +54,7 @@ impl OutputSource {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputState {
     pub trim: Option<u8>,
+    pub meter: Option<[u8; 2]>,
     pub muted: Option<bool>,
     pub mono: Option<bool>,
 }
@@ -182,6 +187,13 @@ impl Command for ControlCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_outputs_have_verified_volume_mappings() {
+        assert!(OutputSource::Monitor.has_volume_mapping());
+        assert!(OutputSource::Headphones1.has_volume_mapping());
+        assert!(OutputSource::Headphones2.has_volume_mapping());
+    }
 
     #[test]
     fn volume_is_scoped_to_the_selected_output_and_clamped() {

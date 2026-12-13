@@ -12,7 +12,7 @@ use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKin
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use locale::Locale;
 use preferences::{load_last_selected_source, save_last_selected_source};
-use protocol::{Event as DeviceEvent, decode_event, encode_action};
+use protocol::{Event as DeviceEvent, MeterFrame, decode_event, decode_meter_frame, encode_action};
 use std::{
     env,
     error::Error,
@@ -489,6 +489,12 @@ fn update_switch(state: &mut Option<bool>, value: u8) {
     }
 }
 
+fn apply_meter_frame(state: &mut ControlState, frame: MeterFrame) {
+    state.monitor.meter = Some(frame.monitor);
+    state.headphones1.meter = Some(frame.headphones1);
+    state.headphones2.meter = Some(frame.headphones2);
+}
+
 fn apply_event(state: &mut ControlState, event: DeviceEvent) {
     match event {
         DeviceEvent::MonitorTrim(value) if value <= MAX_OUTPUT_TRIM => {
@@ -884,6 +890,9 @@ where
             message = stream.next() => {
                 match message {
                     Some(Ok(Message::Binary(data))) => {
+                        if let Some(frame) = decode_meter_frame(&data) {
+                            apply_meter_frame(&mut state, frame);
+                        }
                         if let Some(event) = decode_event(&data) {
                             apply_event(&mut state, event);
                         }
@@ -995,6 +1004,9 @@ fn command_source(command: ControlCommand) -> OutputSource {
 
 fn command_notice(state: &ControlState, command: ControlCommand, locale: Locale) -> Option<String> {
     let (key, source) = match command {
+        ControlCommand::AdjustVolume { source, .. } if !source.has_volume_mapping() => {
+            ("VOLUME_UNAVAILABLE", source)
+        }
         ControlCommand::AdjustVolume { source, .. } if state.output(source).trim.is_none() => {
             ("UNKNOWN_VOLUME", source)
         }
@@ -1193,6 +1205,22 @@ mod tests {
             Mode::Command(ControlCommand::ToggleMute(OutputSource::Headphones1)),
             &empty
         ));
+    }
+
+    #[test]
+    fn meter_frames_update_each_output_independently() {
+        let mut state = ControlState::default();
+        apply_meter_frame(
+            &mut state,
+            MeterFrame {
+                monitor: [80, 81],
+                headphones1: [90, 91],
+                headphones2: [92, 93],
+            },
+        );
+        assert_eq!(state.monitor.meter, Some([80, 81]));
+        assert_eq!(state.headphones1.meter, Some([90, 91]));
+        assert_eq!(state.headphones2.meter, Some([92, 93]));
     }
 
     #[test]

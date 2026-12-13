@@ -22,6 +22,18 @@ For MONITOR trim, the prototype sends a one-byte value:
 
 Parameter events recognized by the program are five bytes: the four-byte ID followed by a one-byte value. This format is observed and implemented for the parameters used by the prototype; it is not a general grammar officially published by MOTU.
 
+## Relative output meter frames
+
+Three isolated captures on the user's 828 found 132-byte binary frames beginning `17 70`. With only one output path active at a time, these byte pairs changed with the audio while the other output pairs remained `ff ff`:
+
+| Output | Frame byte offsets (zero-based) |
+|---|---|
+| MONITOR, left/right | 80–81 |
+| Headphones #1, left/right | 90–91 |
+| Headphones #2, left/right | 92–93 |
+
+`ff ff` was observed when a pair had no active signal; the app treats it as an empty meter. Bytes 4–5 also changed in each capture but are not assigned to an output. For non-`ff` bytes, smaller raw values produce longer bars. The UI converts the raw byte to a linear relative percentage, then provisionally estimates `dB = percentage − 100`, based on the user's observation that a 75% reading corresponded to CueMix's −25 dB. It maps that estimate to the supplied screenshot's non-linear scale: 0% (−∞), 26% (−48 dB), 61% (−24 dB), 80% (−12 dB), and 100% (0 dB). This is inferred from one level comparison and the screenshot, not an official MOTU scale. This packet layout is user-observed, not an official MOTU specification.
+
 ## Parameters currently used
 
 | Parameter | ID | Encoding / state | Validation |
@@ -29,9 +41,9 @@ Parameter events recognized by the program are five bytes: the four-byte ID foll
 | MONITOR trim | `13930000` | One-byte value, bounded to 0–100; lower trim means louder output | Confirmed working by the user on their 828 |
 | MONITOR mono/stereo | `139a0000` | Binary value observed in the event; toggling is allowed only when state is known | ID confirmed by the user; polarity and hardware effect still need verification |
 | MONITOR mute | `139b0000` | Binary value observed in the event; toggling is allowed only when state is known | ID, polarity, and hardware effect still need verification |
-| Headphones #1 trim | `1388000f`, `1388000b` | Both IDs are written with the same 0–100 trim, following CueMix-Bridge's two `PHONES 1` mappings | Bridge-derived candidates; relationship between IDs and hardware behavior are not verified on the user's 828 |
+| Headphones #1 trim | `1388000f`, `1388000b` | User-confirmed mapping from CueMix-Bridge's two `PHONES 1` IDs; both IDs are written with the same 0–100 trim | The user confirms both IDs and paired writes work on their 828; the dB relationship remains provisional |
 | Headphones #1 mute | `0404000a` | Binary state 0/1; writes this ID plus `00 01` and 0/1 only when state is known; Bridge labels it `HP1 MUTE` (`type: 1`) | User trace captured `01` then `00` during two CueMix toggles; effect of app-side writes remains untested |
-| Headphones #2 trim | `1388000d`, `13880009` | App writes both candidate IDs with the same 0–100 trim, following CueMix-Bridge's two `PHONES 2` mappings | Community-derived candidates; which IDs/events are used and whether both writes are required remain unverified on the user's 828 |
+| Headphones #2 trim | `1388000d`, `13880009` | User-confirmed mapping from CueMix-Bridge's two `PHONES 2` IDs; both IDs are written with the same 0–100 trim | The user confirms both IDs and paired writes work on their 828; the dB relationship remains provisional |
 | Headphones #2 mute | `0404000c` | Binary state 0/1; app writes this ID plus `00 01` and 0/1 only when state is known | User trace captured `01` then `00` while toggling HP2 mute; app-side writes remain untested |
 | Headphones #2 mono/stereo | — | No mapping found in the inspected CueMix-Bridge CueMix 5 configuration; UI marks it `N/A` and sends no command | Not confirmed absent on hardware |
 | `PHONES MIXES` faders | `03f801cc`, `03f80224` | CueMix-Bridge labels both `16A-IN HEADPHONES`; handled as 8-byte hi-res fader parameters, not mute buttons | No alternate mute ID is identified by these entries |
@@ -53,7 +65,7 @@ IDs, encoders, and decoders are centralized in `src/protocol.rs`. Control intent
 - Mute and MONO toggles require a known state; the program refuses to guess. HP1 mute ID `0404000a` and HP2 mute ID `0404000c` were captured in the user's trace; the app tracks both, but app-side mute writes have not yet been tested on the 828.
 - CueMix-Bridge's `PHONES MIXES` section lists `03f801cc` and `03f80224` as 16A-IN HEADPHONES faders, not mute controls. No alternative HP1 mute ID was found in the inspected CueMix 5 mapping.
 - The user confirms Headphones #1 has no mono control; the program marks it unavailable instead of reusing the MONITOR mono ID. No HP2 mono mapping was found in the inspected CueMix-Bridge configuration; this is not proof that no such control exists on the device.
-- HP1 trim IDs `1388000f`/`1388000b` and HP2 trim IDs `1388000d`/`13880009` remain community-derived candidates, not an official MOTU API. The headphone trims, paired-write behavior, and dB mapping have not been tested on the user's 828.
+- The user confirmed the HP1 trim IDs `1388000f`/`1388000b` and HP2 IDs `1388000d`/`13880009`, including paired writes. These are not an official MOTU API; the headphone dB mapping remains provisional.
 - Official support for network control through CueMix 5 does not guarantee support for the local WebSocket API used by this prototype.
 
 ## Community reference

@@ -12,6 +12,13 @@ pub const PARAMETER_ID_HEADPHONES_2_MUTE: [u8; 4] = [0x04, 0x04, 0, 0x0c];
 pub const WRITE_FRAME_HEADER: [u8; 2] = [0, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeterFrame {
+    pub monitor: [u8; 2],
+    pub headphones1: [u8; 2],
+    pub headphones2: [u8; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     MonitorTrim(u8),
     MonitorMono(u8),
@@ -25,7 +32,6 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolError {
     UnsupportedMono(OutputSource),
-    UnverifiedHeadphoneVolume(OutputSource),
 }
 
 impl std::fmt::Display for ProtocolError {
@@ -33,13 +39,6 @@ impl std::fmt::Display for ProtocolError {
         match self {
             Self::UnsupportedMono(source) => {
                 write!(formatter, "mono non disponible pour {}", source.label())
-            }
-            Self::UnverifiedHeadphoneVolume(source) => {
-                write!(
-                    formatter,
-                    "volume casque non vérifié pour {}",
-                    source.label()
-                )
             }
         }
     }
@@ -57,9 +56,17 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             trim,
         } => Ok(vec![encode_frame(PARAMETER_ID_MONITOR_TRIM, trim)]),
         ControlAction::SetVolume {
-            source: source @ (OutputSource::Headphones1 | OutputSource::Headphones2),
-            ..
-        } => Err(ProtocolError::UnverifiedHeadphoneVolume(source)),
+            source: OutputSource::Headphones1,
+            trim,
+        } => Ok(PARAMETER_ID_HEADPHONES_1_TRIM
+            .map(|id| encode_frame(id, trim))
+            .to_vec()),
+        ControlAction::SetVolume {
+            source: OutputSource::Headphones2,
+            trim,
+        } => Ok(PARAMETER_ID_HEADPHONES_2_TRIM
+            .map(|id| encode_frame(id, trim))
+            .to_vec()),
         ControlAction::SetMute {
             source: OutputSource::Monitor,
             muted,
@@ -93,6 +100,18 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             ..
         } => Err(ProtocolError::UnsupportedMono(source)),
     }
+}
+
+pub fn decode_meter_frame(data: &[u8]) -> Option<MeterFrame> {
+    if data.len() != 132 || data[..2] != [0x17, 0x70] {
+        return None;
+    }
+    let level = |offset| [data[offset], data[offset + 1]];
+    Some(MeterFrame {
+        monitor: level(80),
+        headphones1: level(90),
+        headphones2: level(92),
+    })
 }
 
 pub fn decode_event(data: &[u8]) -> Option<Event> {
@@ -154,15 +173,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unverified_headphone_volume_but_keeps_mute_and_decode() {
+    fn encodes_verified_headphones_one_volume_and_keeps_mute_and_decode() {
         assert_eq!(
             encode_action(ControlAction::SetVolume {
                 source: OutputSource::Headphones1,
                 trim: 32,
-            }),
-            Err(ProtocolError::UnverifiedHeadphoneVolume(
-                OutputSource::Headphones1
-            ))
+            })
+            .unwrap(),
+            vec![
+                vec![0x13, 0x88, 0, 0x0f, 0, 1, 32],
+                vec![0x13, 0x88, 0, 0x0b, 0, 1, 32],
+            ]
         );
         assert_eq!(
             encode_action(ControlAction::SetMute {
@@ -194,15 +215,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unverified_headphone_two_volume_but_keeps_mute_and_decode() {
+    fn encodes_verified_headphones_two_volume_and_keeps_mute_and_decode() {
         assert_eq!(
             encode_action(ControlAction::SetVolume {
                 source: OutputSource::Headphones2,
                 trim: 27,
-            }),
-            Err(ProtocolError::UnverifiedHeadphoneVolume(
-                OutputSource::Headphones2
-            ))
+            })
+            .unwrap(),
+            vec![
+                vec![0x13, 0x88, 0, 0x0d, 0, 1, 27],
+                vec![0x13, 0x88, 0, 0x09, 0, 1, 27],
+            ]
         );
         assert_eq!(
             encode_action(ControlAction::SetMute {
@@ -231,6 +254,42 @@ mod tests {
             }),
             Err(ProtocolError::UnsupportedMono(OutputSource::Headphones2))
         );
+    }
+
+    #[test]
+    fn decodes_relative_output_levels_from_observed_meter_frame() {
+        let mut frame = [0xff; 132];
+        frame[..2].copy_from_slice(&[0x17, 0x70]);
+        frame[4..6].copy_from_slice(&[70, 71]);
+        frame[80..82].copy_from_slice(&[80, 81]);
+        frame[90..92].copy_from_slice(&[90, 91]);
+        frame[92..94].copy_from_slice(&[92, 93]);
+
+        assert_eq!(
+            decode_meter_frame(&frame),
+            Some(MeterFrame {
+                monitor: [80, 81],
+                headphones1: [90, 91],
+                headphones2: [92, 93],
+            })
+        );
+    }
+
+    #[test]
+    fn preserves_ff_sentinel_for_no_signal_meter_values() {
+        let mut frame = [0xff; 132];
+        frame[..2].copy_from_slice(&[0x17, 0x70]);
+        assert_eq!(
+            decode_meter_frame(&frame),
+            Some(MeterFrame {
+                monitor: [0xff, 0xff],
+                headphones1: [0xff, 0xff],
+                headphones2: [0xff, 0xff],
+            })
+        );
+        frame[0] = 0;
+        assert_eq!(decode_meter_frame(&frame), None);
+        assert_eq!(decode_meter_frame(&frame[..131]), None);
     }
 
     #[test]

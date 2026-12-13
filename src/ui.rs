@@ -212,7 +212,7 @@ fn draw_wide_body(
         switch_value(state.muted, !source.has_mute_mapping()),
         locale,
     );
-    draw_front_display(frame, center, source, state.trim, locale);
+    draw_front_display(frame, center, source, state.trim, state.meter, locale);
     draw_switch(
         frame,
         mono,
@@ -239,7 +239,7 @@ fn draw_narrow_body(
         ])
         .areas(area);
 
-    draw_front_display(frame, display, source, state.trim, locale);
+    draw_front_display(frame, display, source, state.trim, state.meter, locale);
     let [mute, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -277,6 +277,7 @@ fn draw_front_display(
     area: Rect,
     source: OutputSource,
     trim: Option<u8>,
+    meter: Option<[u8; 2]>,
     locale: Locale,
 ) {
     let block = display_block(locale);
@@ -291,6 +292,26 @@ fn draw_front_display(
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .areas(inner);
     let tab_areas = draw_display_tabs(frame, tabs, source, locale);
+    // shortcut: hide the vertical meter below 48 display columns or 8 rows; use compact bars if small terminals need them
+    let meter_area = if inner.width >= 48 && display_content.height >= 8 {
+        let left = tab_areas[1];
+        let right = tab_areas[2];
+        let area = Rect::new(
+            left.x,
+            display_content.y,
+            left.width + right.width,
+            display_content.height,
+        );
+        frame.render_widget(
+            Paragraph::new("VU")
+                .alignment(Alignment::Center)
+                .style(Style::default().bg(DISPLAY_BG)),
+            Rect::new(area.x, tabs.y, area.width, tabs.height),
+        );
+        Some(area)
+    } else {
+        None
+    };
     let selected_tab = match source {
         OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
         OutputSource::Monitor => 3,
@@ -371,6 +392,90 @@ fn draw_front_display(
         .style(Style::default().bg(DISPLAY_BG)),
         channel_area,
     );
+    if let Some(area) = meter_area {
+        draw_vertical_meter(frame, area, meter);
+    }
+}
+
+fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>) {
+    if area.width < 18 || area.height < 8 {
+        return;
+    }
+    let track_height = usize::from(area.height - 1);
+    let channels = Line::from(vec![
+        Span::styled("  dB", Style::default().fg(MUTED_TEXT)),
+        Span::raw("  "),
+        Span::styled("L ", Style::default().fg(MUTED_TEXT)),
+        Span::raw("     "),
+        Span::styled("R ", Style::default().fg(MUTED_TEXT)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(channels)
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(DISPLAY_BG)),
+        Rect::new(area.x, area.y, area.width, 1),
+    );
+
+    let levels = meter.unwrap_or([u8::MAX; 2]);
+    let positions = levels.map(|level| {
+        if level == u8::MAX {
+            0
+        } else {
+            let percent = usize::from(254 - level) * 100 / 254;
+            usize::from(meter_percent_to_position(percent as u8))
+        }
+    });
+    let ticks = [("0", 100), ("-12", 80), ("-24", 61), ("-48", 26), ("−∞", 0)];
+    for row in 0..track_height {
+        let tick_label = ticks
+            .iter()
+            .find(|(_, position)| (100 - position) * (track_height - 1) / 100 == row)
+            .map_or("", |(label, _)| label);
+        let row_from_bottom = track_height - 1 - row;
+        let left_fill = meter_fill_eighths(positions[0], track_height, row_from_bottom);
+        let right_fill = meter_fill_eighths(positions[1], track_height, row_from_bottom);
+        let left_glyph = VERTICAL_METER_GLYPHS[usize::from(left_fill)];
+        let right_glyph = VERTICAL_METER_GLYPHS[usize::from(right_fill)];
+        let left = [left_glyph; 2].into_iter().collect::<String>();
+        let right = [right_glyph; 2].into_iter().collect::<String>();
+        let line = Line::from(vec![
+            Span::styled(format!("{tick_label:>4}"), Style::default().fg(MUTED_TEXT)),
+            Span::raw("  "),
+            Span::styled(
+                left,
+                Style::default().fg(if left_fill > 0 { CYAN } else { BORDER }),
+            ),
+            Span::raw("     "),
+            Span::styled(
+                right,
+                Style::default().fg(if right_fill > 0 { CYAN } else { BORDER }),
+            ),
+        ]);
+        frame.render_widget(
+            Paragraph::new(line)
+                .alignment(Alignment::Center)
+                .style(Style::default().bg(DISPLAY_BG)),
+            Rect::new(area.x, area.y + row as u16 + 1, area.width, 1),
+        );
+    }
+}
+
+const VERTICAL_METER_GLYPHS: [char; 9] = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+fn meter_fill_eighths(position: usize, track_height: usize, row_from_bottom: usize) -> u8 {
+    let total = position * track_height * 8 / 100;
+    total.saturating_sub(row_from_bottom * 8).min(8) as u8
+}
+
+fn meter_percent_to_position(percent: u8) -> u8 {
+    let db = i16::from(percent.min(100)) - 100;
+    match db {
+        value if value <= -100 => 0,
+        value if value <= -48 => ((value + 100) * 26 / 52) as u8,
+        value if value <= -24 => (26 + (value + 48) * 35 / 24) as u8,
+        value if value <= -12 => (61 + (value + 24) * 19 / 12) as u8,
+        value => (80 + (value + 12) * 20 / 12).min(100) as u8,
+    }
 }
 
 fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
@@ -398,12 +503,7 @@ fn draw_display_tabs(
         .areas(area);
     for (index, (tab_area, label)) in tabs
         .iter()
-        .zip([
-            tr(locale, "CASQUES"),
-            tr(locale, "ENTRÉE"),
-            tr(locale, "SORTIE"),
-            "MONITOR",
-        ])
+        .zip([tr(locale, "CASQUES"), "", "", "MONITOR"])
         .enumerate()
     {
         let active = index == selected;
@@ -856,6 +956,7 @@ mod tests {
             trim: Some(59),
             muted: Some(false),
             mono: Some(true),
+            ..OutputState::default()
         };
         terminal
             .draw(|frame| {
@@ -894,6 +995,7 @@ mod tests {
             trim: Some(59),
             muted: Some(true),
             mono: Some(false),
+            ..OutputState::default()
         };
         let text = rendered_text(100, 30, OutputSource::Monitor, state);
         assert!(text.contains("-59 dB"));
@@ -907,25 +1009,69 @@ mod tests {
     }
 
     #[test]
+    fn meter_decibels_use_the_non_linear_front_panel_ticks() {
+        assert_eq!(meter_percent_to_position(0), 0);
+        assert_eq!(meter_percent_to_position(52), 26);
+        assert_eq!(meter_percent_to_position(76), 61);
+        assert_eq!(meter_percent_to_position(88), 80);
+        assert_eq!(meter_percent_to_position(100), 100);
+        assert_eq!(meter_percent_to_position(75), 59);
+        assert_ne!(meter_fill_eighths(50, 7, 3), meter_fill_eighths(52, 7, 3));
+    }
+
+    #[test]
+    fn front_panel_displays_a_vertical_stereo_meter_between_the_outputs() {
+        let state = OutputState {
+            meter: Some([64, 128]),
+            ..OutputState::default()
+        };
+        let buffer = rendered_buffer(100, 30, OutputSource::Monitor, state);
+        let rows = buffer.content().chunks(100).collect::<Vec<_>>();
+        let text = rows
+            .iter()
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("VU"));
+        assert!(text.contains("  dB  L"));
+        assert!(!text.contains("ENTRÉE"));
+        assert!(!text.contains("SORTIE"));
+        for label in ["−∞", "-48", "-24", "-12", "0"] {
+            assert!(text.contains(label), "missing dB tick {label}");
+        }
+        let blocks_per_row = rows
+            .iter()
+            .map(|row| row.iter().filter(|cell| cell.symbol() == "█").count())
+            .collect::<Vec<_>>();
+        assert!(blocks_per_row.iter().sum::<usize>() > 4);
+        assert!(blocks_per_row.iter().all(|count| *count <= 4));
+
+        let silent = OutputState {
+            meter: Some([u8::MAX; 2]),
+            ..OutputState::default()
+        };
+        let silent_buffer = rendered_buffer(100, 30, OutputSource::Monitor, silent);
+        assert!(
+            silent_buffer
+                .content()
+                .iter()
+                .all(|cell| cell.symbol() != "█")
+        );
+    }
+
+    #[test]
     fn front_panel_display_uses_the_cyan_arc_db_gauge() {
         let state = |trim| OutputState {
             trim: Some(trim),
             muted: Some(false),
             mono: None,
+            ..OutputState::default()
         };
         let loud = rendered_text(100, 30, OutputSource::Monitor, state(0));
         let quiet = rendered_text(100, 30, OutputSource::Headphones1, state(100));
         let unknown = rendered_text(100, 30, OutputSource::Monitor, OutputState::default());
 
-        for label in [
-            "ÉCRAN 828",
-            "CASQUES",
-            "ENTRÉE",
-            "SORTIE",
-            "MONITOR",
-            "0 dB",
-            "1-2",
-        ] {
+        for label in ["ÉCRAN 828", "CASQUES", "VU", "MONITOR", "0 dB", "1-2"] {
             assert!(
                 loud.contains(label),
                 "missing front-display element: {label}"
@@ -957,6 +1103,7 @@ mod tests {
             trim: Some(32),
             muted: Some(false),
             mono: None,
+            ..OutputState::default()
         };
         let text = rendered_text(56, 20, OutputSource::Headphones1, state);
         assert!(text.contains("HEADPHONES #1"));
@@ -975,6 +1122,7 @@ mod tests {
             trim: Some(28),
             muted: Some(true),
             mono: None,
+            ..OutputState::default()
         };
         let text = rendered_text(56, 20, OutputSource::Headphones2, state);
         assert!(text.contains("HEADPHONES #2"));
@@ -1014,6 +1162,7 @@ mod tests {
             trim: Some(20),
             muted: Some(false),
             mono: Some(true),
+            ..OutputState::default()
         };
         let text = rendered_text(90, 16, OutputSource::Monitor, state);
         assert!(text.contains("MONITOR"));
