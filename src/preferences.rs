@@ -1,9 +1,10 @@
 use std::{env, fs, io, path::PathBuf};
 
-use crate::command::OutputSource;
+use crate::{command::OutputSource, theme::Theme};
 
 const APP_DIRECTORY: &str = "remote-828";
 const STATE_FILE: &str = "last-output";
+const THEME_FILE: &str = "theme";
 
 fn state_directory() -> Option<PathBuf> {
     let xdg_state_home = env::var_os("XDG_STATE_HOME")
@@ -71,12 +72,33 @@ pub fn load_last_selected_source() -> OutputSource {
     )
 }
 
+pub fn load_legacy_theme() -> Option<Theme> {
+    state_directory()
+        .and_then(|directory| fs::read_to_string(directory.join(THEME_FILE)).ok())
+        .and_then(|value| Theme::from_id(&value))
+}
+
+pub fn remove_legacy_theme() -> io::Result<()> {
+    let Some(directory) = state_directory() else {
+        return Ok(());
+    };
+    match fs::remove_file(directory.join(THEME_FILE)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 fn save_to(path: &std::path::Path, source: OutputSource) -> io::Result<()> {
+    save_text_to(path, source_identifier(source))
+}
+
+fn save_text_to(path: &std::path::Path, value: &str) -> io::Result<()> {
     let directory = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "preference path has no parent")
     })?;
     fs::create_dir_all(directory)?;
-    fs::write(path, format!("{}\n", source_identifier(source)))
+    fs::write(path, format!("{value}\n"))
 }
 
 pub fn save_last_selected_source(source: OutputSource) -> io::Result<()> {
@@ -89,9 +111,10 @@ pub fn save_last_selected_source(source: OutputSource) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        load_from, parse_source_identifier, save_to, source_or_default, state_directory_from,
+        load_from, parse_source_identifier, save_text_to, save_to, source_or_default,
+        state_directory_from,
     };
-    use crate::command::OutputSource;
+    use crate::{command::OutputSource, theme::Theme};
     use std::{
         fs,
         sync::atomic::{AtomicU64, Ordering},
@@ -107,6 +130,17 @@ mod tests {
                 std::process::id()
             ))
             .join("last-output")
+    }
+
+    #[test]
+    fn persists_each_theme_identifier_for_legacy_state_migration() {
+        for theme in crate::theme::THEMES {
+            let path = temporary_preference_path().with_file_name("theme");
+            save_text_to(&path, theme.id()).unwrap();
+            let loaded = fs::read_to_string(&path).unwrap();
+            assert_eq!(Theme::from_id(&loaded), Some(theme));
+            fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 
     #[test]

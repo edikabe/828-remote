@@ -4,6 +4,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::theme::Theme;
+
+const CONFIG_FILE: &str = "remote-828.toml";
+const LEGACY_CONFIG_FILE: &str = "remote-28.toml";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locale {
     En,
@@ -34,7 +39,7 @@ impl Locale {
             .unwrap_or(Self::En)
     }
     pub fn config_path(home: Option<&Path>) -> Option<PathBuf> {
-        home.map(|p| p.join(".config").join("remote-28.toml"))
+        home.map(|p| p.join(".config").join(CONFIG_FILE))
     }
     pub fn ensure_config_at(path: &Path) -> io::Result<()> {
         let parent = path.parent().ok_or_else(|| {
@@ -51,7 +56,7 @@ impl Locale {
             Err(error) => return Err(error),
         };
         file.write_all(
-            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitor\", \"headphones1\", \"headphones2\"]\n",
+            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitor\", \"headphones1\", \"headphones2\"]\n# Theme is selected with t in the app; available: motu-midnight, dracula, nord, gruvbox-dark, tokyo-night.\n",
         )
     }
     pub fn ensure_config_file() -> io::Result<()> {
@@ -60,6 +65,8 @@ impl Locale {
             .filter(|home| !home.is_empty())
             .map(PathBuf::from);
         if let Some(path) = Self::config_path(home.as_deref()) {
+            let legacy_path = path.with_file_name(LEGACY_CONFIG_FILE);
+            migrate_legacy_config(&legacy_path, &path)?;
             Self::ensure_config_at(&path)?;
         }
         Ok(())
@@ -107,6 +114,61 @@ impl Locale {
             .and_then(|path| fs::read_to_string(path).ok())
             .and_then(|contents| Self::enabled_outputs(&contents))
             .unwrap_or([true; 3])
+    }
+    pub fn theme_from_config(contents: &str) -> Option<Theme> {
+        for line in contents.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            if key.trim() == "theme" {
+                let value = value.split('#').next()?.trim().trim_matches(['"', '\'']);
+                return Theme::from_id(value);
+            }
+        }
+        None
+    }
+    pub fn load_theme() -> Option<Theme> {
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        Self::config_path(home.as_deref())
+            .and_then(|path| fs::read_to_string(path).ok())
+            .and_then(|contents| Self::theme_from_config(&contents))
+    }
+    pub fn save_theme_at(path: &Path, theme: Theme) -> io::Result<()> {
+        let mut contents = match fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error),
+        };
+        let setting = format!("theme = \"{}\"", theme.id());
+        if let Some(line_index) = contents.lines().position(|line| {
+            line.split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "theme")
+        }) {
+            let mut lines = contents.lines().collect::<Vec<_>>();
+            lines[line_index] = &setting;
+            contents = lines.join("\n");
+            contents.push('\n');
+        } else {
+            if !contents.is_empty() && !contents.ends_with('\n') {
+                contents.push('\n');
+            }
+            contents.push_str(&setting);
+            contents.push('\n');
+        }
+        write_config_at(path, &contents)
+    }
+    pub fn save_theme(theme: Theme) -> io::Result<()> {
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        if let Some(path) = Self::config_path(home.as_deref()) {
+            Self::save_theme_at(&path, theme)?;
+        }
+        Ok(())
     }
     pub fn save_enabled_outputs_at(path: &Path, enabled: [bool; 3]) -> io::Result<()> {
         if !enabled.iter().any(|value| *value) {
@@ -170,26 +232,7 @@ impl Locale {
             contents.push_str(&setting);
             contents.push('\n');
         }
-        let parent = path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent")
-        })?;
-        fs::create_dir_all(parent)?;
-        let temp_path = path.with_extension(format!("tmp-{}", std::process::id()));
-        let result = (|| {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)?;
-            use std::io::Write;
-            file.write_all(contents.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temp_path, path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temp_path);
-        }
-        result
+        write_config_at(path, &contents)
     }
     pub fn save_enabled_outputs(enabled: [bool; 3]) -> io::Result<()> {
         let home = env::var_os("HOME")
@@ -374,6 +417,24 @@ impl Locale {
                     "AUSGÄNGE · Leertaste wählt · Enter speichert · Esc zurück",
                 ],
             ),
+            (
+                "THEME_TITLE",
+                [
+                    "COLOR THEMES",
+                    "THÈMES DE COULEUR",
+                    "TEMAS DE COLOR",
+                    "FARBTHEMEN",
+                ],
+            ),
+            (
+                "THEME_HELP",
+                [
+                    "↑/↓ preview · Enter apply · Esc cancel",
+                    "↑/↓ aperçu · Entrée valide · Esc annule",
+                    "↑/↓ vista previa · Intro aplica · Esc cancela",
+                    "↑/↓ Vorschau · Enter wählen · Esc abbrechen",
+                ],
+            ),
             ("VOLUME", ["VOLUME", "VOLUME", "VOLUMEN", "LAUTSTÄRKE"]),
             (
                 "COMMANDES",
@@ -508,6 +569,15 @@ impl Locale {
                 ],
             ),
             (
+                "SAVE_THEME_ERROR",
+                [
+                    "Could not save theme: {ERROR}",
+                    "Impossible d’enregistrer le thème : {ERROR}",
+                    "No se pudo guardar el tema: {ERROR}",
+                    "Theme konnte nicht gespeichert werden: {ERROR}",
+                ],
+            ),
+            (
                 "WEBSOCKET_CLOSED",
                 [
                     "WebSocket connection closed",
@@ -561,6 +631,46 @@ impl Locale {
     }
 }
 
+fn migrate_legacy_config(legacy: &Path, current: &Path) -> io::Result<()> {
+    if current.exists() {
+        return Ok(());
+    }
+    match fs::rename(legacy, current) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn write_config_at(path: &Path, contents: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let temp_path = path.with_extension(format!("tmp-{}", std::process::id()));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp_path, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,9 +682,9 @@ mod tests {
     fn creates_default_config_without_overwriting_user_settings() {
         let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir()
-            .join(format!("remote-28-locale-{}-{id}", std::process::id()))
+            .join(format!("remote-828-locale-{}-{id}", std::process::id()))
             .join(".config")
-            .join("remote-28.toml");
+            .join("remote-828.toml");
         Locale::ensure_config_at(&path).unwrap();
         let default_contents = fs::read_to_string(&path).unwrap();
         assert!(default_contents.contains("# language = \"fr\""));
@@ -584,6 +694,32 @@ mod tests {
         Locale::ensure_config_at(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "language = \"es\"\n");
         fs::remove_dir_all(path.ancestors().nth(2).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn migrates_old_config_name_without_overwriting_new_config() {
+        let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
+        let directory =
+            env::temp_dir().join(format!("remote-828-migration-{}-{id}", std::process::id()));
+        let old_path = directory.join("remote-28.toml");
+        let new_path = directory.join("remote-828.toml");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(&old_path, "language = \"fr\"\n").unwrap();
+        migrate_legacy_config(&old_path, &new_path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&new_path).unwrap(),
+            "language = \"fr\"\n"
+        );
+        assert!(!old_path.exists());
+
+        fs::write(&old_path, "old config").unwrap();
+        migrate_legacy_config(&old_path, &new_path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&new_path).unwrap(),
+            "language = \"fr\"\n"
+        );
+        assert!(old_path.exists());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -614,7 +750,36 @@ mod tests {
         assert_eq!(Locale::from_config("language = \"de\""), Some(Locale::De));
         assert_eq!(Locale::from_config("language = \"xx\""), None);
         assert_eq!(Locale::from_config("# none"), None);
+        assert_eq!(
+            Locale::theme_from_config("theme = \"dracula\" # comment"),
+            Some(Theme::Dracula)
+        );
+        assert_eq!(Locale::theme_from_config("theme = \"unknown\""), None);
     }
+    #[test]
+    fn parses_and_persists_selected_themes_without_losing_other_settings() {
+        let source = "language = \"de\"\noutputs = [\"monitor\"]\n";
+        let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir()
+            .join(format!("remote-828-theme-{}-{id}", std::process::id()))
+            .join(".config")
+            .join("remote-828.toml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, source).unwrap();
+        Locale::save_theme_at(&path, Theme::Nord).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            saved,
+            "language = \"de\"\noutputs = [\"monitor\"]\ntheme = \"nord\"\n"
+        );
+        assert_eq!(Locale::theme_from_config(&saved), Some(Theme::Nord));
+        Locale::save_theme_at(&path, Theme::Dracula).unwrap();
+        let updated = fs::read_to_string(&path).unwrap();
+        assert_eq!(updated.matches("theme =").count(), 1);
+        assert_eq!(Locale::theme_from_config(&updated), Some(Theme::Dracula));
+        fs::remove_dir_all(path.ancestors().nth(2).unwrap()).unwrap();
+    }
+
     #[test]
     fn parses_and_persists_enabled_outputs_without_losing_language_setting() {
         let source = "language = \"de\"\noutputs = [\n  \"monitor\",\n  \"headphones2\",\n]\n";
@@ -627,9 +792,9 @@ mod tests {
 
         let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir()
-            .join(format!("remote-28-outputs-{}-{id}", std::process::id()))
+            .join(format!("remote-828-outputs-{}-{id}", std::process::id()))
             .join(".config")
-            .join("remote-28.toml");
+            .join("remote-828.toml");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, source).unwrap();
         Locale::save_enabled_outputs_at(&path, [false, true, true]).unwrap();
@@ -647,7 +812,7 @@ mod tests {
     fn config_location() {
         assert_eq!(
             Locale::config_path(Some(Path::new("/home/u"))),
-            Some(PathBuf::from("/home/u/.config/remote-28.toml"))
+            Some(PathBuf::from("/home/u/.config/remote-828.toml"))
         );
     }
 }

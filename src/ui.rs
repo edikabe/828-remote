@@ -3,11 +3,12 @@ use std::f64::consts::PI;
 use crate::{
     command::{OutputSource, OutputState},
     locale::Locale,
+    theme::{Palette, THEMES, Theme},
 };
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction as LayoutDirection, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     symbols::Marker,
     text::{Line, Span},
     widgets::{
@@ -15,18 +16,6 @@ use ratatui::{
         canvas::{Canvas, Line as CanvasLine},
     },
 };
-
-const BACKGROUND: Color = Color::Rgb(12, 17, 26);
-const PANEL: Color = Color::Rgb(20, 28, 40);
-const BORDER: Color = Color::Rgb(58, 76, 94);
-const CYAN: Color = Color::Rgb(73, 220, 228);
-const GREEN: Color = Color::Rgb(105, 235, 170);
-const AMBER: Color = Color::Rgb(255, 190, 80);
-const RED: Color = Color::Rgb(255, 105, 115);
-const TEXT: Color = Color::Rgb(225, 235, 245);
-const MUTED_TEXT: Color = Color::Rgb(137, 155, 175);
-const DISPLAY_BG: Color = Color::Rgb(5, 8, 11);
-const DISPLAY_BORDER: Color = Color::Rgb(103, 108, 116);
 
 #[derive(Clone, Copy)]
 enum SwitchKind {
@@ -53,15 +42,17 @@ pub fn draw(
     db: Option<i16>,
     notice: Option<&str>,
     locale: Locale,
+    theme: Theme,
 ) {
+    let colors = theme.palette();
     let area = frame.area();
     frame.render_widget(
-        Block::default().style(Style::default().bg(BACKGROUND)),
+        Block::default().style(Style::default().bg(colors.background)),
         area,
     );
 
     if area.width < 34 || area.height < 16 {
-        draw_too_small(frame, area, source, state, db, notice, locale);
+        draw_too_small(frame, area, source, state, notice, locale, colors);
         return;
     }
 
@@ -92,13 +83,13 @@ pub fn draw(
         ])
         .areas(app_area);
 
-    draw_header(frame, header, source, db, locale);
+    draw_header(frame, header, source, db, locale, colors);
     if wide {
-        draw_wide_body(frame, body, source, state, locale);
+        draw_wide_body(frame, body, source, state, locale, colors);
     } else {
-        draw_narrow_body(frame, body, source, state, locale);
+        draw_narrow_body(frame, body, source, state, locale, colors);
     }
-    draw_footer(frame, footer, source, notice, locale);
+    draw_footer(frame, footer, source, notice, locale, colors);
 }
 
 pub fn draw_source_picker(
@@ -106,8 +97,10 @@ pub fn draw_source_picker(
     selected: OutputSource,
     enabled: [bool; 3],
     locale: Locale,
+    theme: Theme,
 ) {
     use ratatui::widgets::Clear;
+    let colors = theme.palette();
     let area = frame.area();
     let width = 48.min(area.width);
     let height = 9.min(area.height);
@@ -131,15 +124,73 @@ pub fn draw_source_picker(
         Line::from(Span::styled(
             format!("{marker}{checkbox} {}", source.label()),
             if source == selected {
-                Style::default().fg(CYAN).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(colors.accent)
+                    .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(TEXT)
+                Style::default().fg(colors.text)
             },
         ))
     })
     .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(items).block(panel_block(tr(locale, "PICKER_HELP"))),
+        Paragraph::new(items).block(panel_block(tr(locale, "PICKER_HELP"), colors)),
+        popup,
+    );
+}
+
+pub fn draw_theme_picker(frame: &mut Frame<'_>, selected: Theme, locale: Locale) {
+    use ratatui::widgets::Clear;
+    let colors = selected.palette();
+    let area = frame.area();
+    let width = 52.min(area.width);
+    let height = 9.min(area.height);
+    let popup = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, popup);
+    let mut items = THEMES
+        .into_iter()
+        .map(|theme| {
+            let marker = if theme == selected { "▶ " } else { "  " };
+            let swatch = "██";
+            Line::from(vec![
+                Span::styled(
+                    marker,
+                    Style::default().fg(if theme == selected {
+                        colors.accent
+                    } else {
+                        colors.muted_text
+                    }),
+                ),
+                Span::styled(swatch, Style::default().fg(theme.palette().accent)),
+                Span::raw("  "),
+                Span::styled(
+                    theme.name(),
+                    Style::default()
+                        .fg(if theme == selected {
+                            colors.text
+                        } else {
+                            colors.muted_text
+                        })
+                        .add_modifier(if theme == selected {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
+    items.push(Line::from(Span::styled(
+        tr(locale, "THEME_HELP"),
+        Style::default().fg(colors.muted_text),
+    )));
+    frame.render_widget(
+        Paragraph::new(items).block(panel_block(tr(locale, "THEME_TITLE"), colors)),
         popup,
     );
 }
@@ -164,27 +215,32 @@ fn draw_header(
     source: OutputSource,
     db: Option<i16>,
     locale: Locale,
+    colors: Palette,
 ) {
     let db_label = format_db_label(source, db);
     let title = Line::from(vec![
-        Span::styled("←  ", Style::default().fg(CYAN)),
+        Span::styled("←  ", Style::default().fg(colors.accent)),
         Span::styled(
             source.label(),
-            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(colors.text)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!("  →   {}   ", tr(locale, "VOLUME")),
-            Style::default().fg(MUTED_TEXT),
+            Style::default().fg(colors.muted_text),
         ),
         Span::styled(
             db_label,
-            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(colors.green)
+                .add_modifier(Modifier::BOLD),
         ),
     ]);
     frame.render_widget(
         Paragraph::new(title)
             .alignment(Alignment::Center)
-            .block(panel_block("828 REMOTE")),
+            .block(panel_block("828 REMOTE", colors)),
         area,
     );
 }
@@ -195,6 +251,7 @@ fn draw_wide_body(
     source: OutputSource,
     state: &OutputState,
     locale: Locale,
+    colors: Palette,
 ) {
     let [mute, center, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
@@ -211,14 +268,24 @@ fn draw_wide_body(
         SwitchKind::Mute,
         switch_value(state.muted, !source.has_mute_mapping()),
         locale,
+        colors,
     );
-    draw_front_display(frame, center, source, state.trim, state.meter, locale);
+    draw_front_display(
+        frame,
+        center,
+        source,
+        state.trim,
+        state.meter,
+        locale,
+        colors,
+    );
     draw_switch(
         frame,
         mono,
         SwitchKind::Mono,
         switch_value(state.mono, !source.supports_mono()),
         locale,
+        colors,
     );
 }
 
@@ -228,6 +295,7 @@ fn draw_narrow_body(
     source: OutputSource,
     state: &OutputState,
     locale: Locale,
+    colors: Palette,
 ) {
     let switches_height = area.height.min(3);
     let display_height = area.height.saturating_sub(switches_height).min(12);
@@ -239,7 +307,15 @@ fn draw_narrow_body(
         ])
         .areas(area);
 
-    draw_front_display(frame, display, source, state.trim, state.meter, locale);
+    draw_front_display(
+        frame,
+        display,
+        source,
+        state.trim,
+        state.meter,
+        locale,
+        colors,
+    );
     let [mute, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -250,6 +326,7 @@ fn draw_narrow_body(
         SwitchKind::Mute,
         switch_value(state.muted, !source.has_mute_mapping()),
         locale,
+        colors,
     );
     draw_switch(
         frame,
@@ -257,6 +334,7 @@ fn draw_narrow_body(
         SwitchKind::Mono,
         switch_value(state.mono, !source.supports_mono()),
         locale,
+        colors,
     );
 }
 
@@ -279,8 +357,9 @@ fn draw_front_display(
     trim: Option<u8>,
     meter: Option<[u8; 2]>,
     locale: Locale,
+    colors: Palette,
 ) {
-    let block = display_block(locale);
+    let block = display_block(locale, colors);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width < 12 || inner.height < 3 {
@@ -291,7 +370,7 @@ fn draw_front_display(
         .direction(LayoutDirection::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .areas(inner);
-    let tab_areas = draw_display_tabs(frame, tabs, source, locale);
+    let tab_areas = draw_display_tabs(frame, tabs, source, locale, colors);
     // shortcut: hide the vertical meter below 48 display columns or 8 rows; use compact bars if small terminals need them
     let meter_area = if inner.width >= 48 && display_content.height >= 8 {
         let left = tab_areas[1];
@@ -305,7 +384,7 @@ fn draw_front_display(
         frame.render_widget(
             Paragraph::new("VU")
                 .alignment(Alignment::Center)
-                .style(Style::default().bg(DISPLAY_BG)),
+                .style(Style::default().bg(colors.display_background)),
             Rect::new(area.x, tabs.y, area.width, tabs.height),
         );
         Some(area)
@@ -330,7 +409,7 @@ fn draw_front_display(
     frame.render_widget(
         Canvas::default()
             .marker(Marker::Braille)
-            .background_color(DISPLAY_BG)
+            .background_color(colors.display_background)
             .x_bounds([-x_half, x_half])
             .y_bounds([-1.0, 1.0])
             .paint(|context| {
@@ -343,9 +422,9 @@ fn draw_front_display(
                         let to = START - SWEEP * (segment + 1) as f64 / SEGMENTS as f64;
                         let fraction = (segment as f64 + 0.5) / SEGMENTS as f64;
                         let color = if progress.is_some_and(|value| fraction <= value) {
-                            CYAN
+                            colors.accent
                         } else {
-                            BORDER
+                            colors.border
                         };
                         context.draw(&CanvasLine::new(
                             radius * from.cos(),
@@ -375,10 +454,12 @@ fn draw_front_display(
     frame.render_widget(
         Paragraph::new(Span::styled(
             db_label,
-            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(colors.text)
+                .add_modifier(Modifier::BOLD),
         ))
         .alignment(Alignment::Center)
-        .style(Style::default().bg(DISPLAY_BG)),
+        .style(Style::default().bg(colors.display_background)),
         value_area,
     );
     let channel_y = (center_y + 1).min(gauge.y + gauge.height.saturating_sub(1));
@@ -386,33 +467,33 @@ fn draw_front_display(
     frame.render_widget(
         Paragraph::new(Span::styled(
             display_channel_label(source),
-            Style::default().fg(MUTED_TEXT),
+            Style::default().fg(colors.muted_text),
         ))
         .alignment(Alignment::Center)
-        .style(Style::default().bg(DISPLAY_BG)),
+        .style(Style::default().bg(colors.display_background)),
         channel_area,
     );
     if let Some(area) = meter_area {
-        draw_vertical_meter(frame, area, meter);
+        draw_vertical_meter(frame, area, meter, colors);
     }
 }
 
-fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>) {
+fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>, colors: Palette) {
     if area.width < 18 || area.height < 8 {
         return;
     }
     let track_height = usize::from(area.height - 1);
     let channels = Line::from(vec![
-        Span::styled("  dB", Style::default().fg(MUTED_TEXT)),
+        Span::styled("  dB", Style::default().fg(colors.muted_text)),
         Span::raw("  "),
-        Span::styled("L ", Style::default().fg(MUTED_TEXT)),
+        Span::styled("L ", Style::default().fg(colors.muted_text)),
         Span::raw("     "),
-        Span::styled("R ", Style::default().fg(MUTED_TEXT)),
+        Span::styled("R ", Style::default().fg(colors.muted_text)),
     ]);
     frame.render_widget(
         Paragraph::new(channels)
             .alignment(Alignment::Center)
-            .style(Style::default().bg(DISPLAY_BG)),
+            .style(Style::default().bg(colors.display_background)),
         Rect::new(area.x, area.y, area.width, 1),
     );
 
@@ -440,22 +521,33 @@ fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>
         let left = [left_glyph; 2].into_iter().collect::<String>();
         let right = [right_glyph; 2].into_iter().collect::<String>();
         let line = Line::from(vec![
-            Span::styled(format!("{tick_label:>4}"), Style::default().fg(MUTED_TEXT)),
+            Span::styled(
+                format!("{tick_label:>4}"),
+                Style::default().fg(colors.muted_text),
+            ),
             Span::raw("  "),
             Span::styled(
                 left,
-                Style::default().fg(if left_fill > 0 { CYAN } else { BORDER }),
+                Style::default().fg(if left_fill > 0 {
+                    colors.accent
+                } else {
+                    colors.border
+                }),
             ),
             Span::raw("     "),
             Span::styled(
                 right,
-                Style::default().fg(if right_fill > 0 { CYAN } else { BORDER }),
+                Style::default().fg(if right_fill > 0 {
+                    colors.accent
+                } else {
+                    colors.border
+                }),
             ),
         ]);
         frame.render_widget(
             Paragraph::new(line)
                 .alignment(Alignment::Center)
-                .style(Style::default().bg(DISPLAY_BG)),
+                .style(Style::default().bg(colors.display_background)),
             Rect::new(area.x, area.y + row as u16 + 1, area.width, 1),
         );
     }
@@ -499,6 +591,7 @@ fn draw_display_tabs(
     area: Rect,
     source: OutputSource,
     locale: Locale,
+    colors: Palette,
 ) -> [Rect; 4] {
     let selected = match source {
         OutputSource::Monitor => 3,
@@ -522,11 +615,15 @@ fn draw_display_tabs(
         frame.render_widget(
             Paragraph::new(label).alignment(Alignment::Center).style(
                 Style::default()
-                    .fg(if active { TEXT } else { MUTED_TEXT })
-                    .bg(if active {
-                        Color::Rgb(58, 65, 73)
+                    .fg(if active {
+                        colors.text
                     } else {
-                        DISPLAY_BG
+                        colors.muted_text
+                    })
+                    .bg(if active {
+                        colors.selected_tab
+                    } else {
+                        colors.display_background
                     }),
             ),
             *tab_area,
@@ -549,53 +646,60 @@ fn draw_switch(
     kind: SwitchKind,
     state: SwitchValue,
     locale: Locale,
+    colors: Palette,
 ) {
     let (title, value, detail, color) = match (kind, state) {
         (SwitchKind::Mute, SwitchValue::On) => (
             tr(locale, "MUET"),
             tr(locale, "OUI"),
             tr(locale, "MUET"),
-            RED,
+            colors.red,
         ),
         (SwitchKind::Mute, SwitchValue::Off) => (
             tr(locale, "MUET"),
             tr(locale, "NON"),
             tr(locale, "SON ACTIF"),
-            GREEN,
+            colors.green,
         ),
-        (SwitchKind::Mute, SwitchValue::Unknown) => {
-            (tr(locale, "MUET"), "?", tr(locale, "ÉTAT INCONNU"), AMBER)
-        }
+        (SwitchKind::Mute, SwitchValue::Unknown) => (
+            tr(locale, "MUET"),
+            "?",
+            tr(locale, "ÉTAT INCONNU"),
+            colors.amber,
+        ),
         (SwitchKind::Mono, SwitchValue::On) => (
             tr(locale, "MONO"),
             tr(locale, "OUI"),
             tr(locale, "MONO"),
-            AMBER,
+            colors.amber,
         ),
         (SwitchKind::Mono, SwitchValue::Off) => (
             tr(locale, "MONO"),
             tr(locale, "NON"),
             tr(locale, "STÉRÉO"),
-            CYAN,
+            colors.accent,
         ),
-        (SwitchKind::Mono, SwitchValue::Unknown) => {
-            (tr(locale, "MONO"), "?", tr(locale, "ÉTAT INCONNU"), AMBER)
-        }
+        (SwitchKind::Mono, SwitchValue::Unknown) => (
+            tr(locale, "MONO"),
+            "?",
+            tr(locale, "ÉTAT INCONNU"),
+            colors.amber,
+        ),
         (SwitchKind::Mono, SwitchValue::Unavailable) => (
             tr(locale, "MONO"),
             tr(locale, "N/D"),
             tr(locale, "NON DISPONIBLE"),
-            MUTED_TEXT,
+            colors.muted_text,
         ),
         (SwitchKind::Mute, SwitchValue::Unavailable) => (
             tr(locale, "MUET"),
             tr(locale, "N/D"),
             tr(locale, "UNKNOWN ID"),
-            AMBER,
+            colors.amber,
         ),
     };
 
-    let block = panel_block(title);
+    let block = panel_block(title, colors);
     if area.height < 5 {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
@@ -626,7 +730,9 @@ fn draw_switch(
             )),
             Line::from(Span::styled(
                 detail,
-                Style::default().fg(MUTED_TEXT).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(colors.muted_text)
+                    .add_modifier(Modifier::BOLD),
             )),
         ])
         .alignment(Alignment::Center),
@@ -647,6 +753,12 @@ fn available_controls(source: OutputSource, locale: Locale) -> Vec<&'static str>
     if source.supports_mono() {
         controls.push("o mono");
     }
+    controls.push(match locale {
+        Locale::Fr => "t thème",
+        Locale::Es => "t temas",
+        Locale::De => "t Themen",
+        Locale::En => "t themes",
+    });
     controls
 }
 
@@ -659,13 +771,23 @@ fn command_legend(width: u16, source: OutputSource, locale: Locale) -> Vec<Line<
         Locale::En => ("output", "volume", "Shift", "quit"),
     };
     let full = format!("←/→ {output}   ↑/↓ {volume}   {shifted}+↑/↓ ±3 dB   {controls}   q {quit}");
-    let compact = match locale {
-        Locale::Fr => format!("←→ panneau ↑↓vol Maj±3 {controls} q fin"),
-        Locale::Es => format!("←→ panel ↑↓vol Mayús±3 {controls} q salir"),
-        Locale::De => format!("←→Ausg. ↑↓Lautst. Umsch.±3 {controls} q Ende"),
-        Locale::En => format!("←→output ↑↓vol Shift±3 {controls} q quit"),
+    let compact_quit = if width >= 65 {
+        match locale {
+            Locale::Fr => "q fin",
+            Locale::Es => "q salir",
+            Locale::De => "q Ende",
+            Locale::En => "q quit",
+        }
+    } else {
+        "q"
     };
-    if width >= 86 {
+    let compact = match locale {
+        Locale::Fr => format!("←→ panneau ↑↓vol Maj±3 {controls} {compact_quit}"),
+        Locale::Es => format!("←→ panel ↑↓vol Mayús±3 {controls} {compact_quit}"),
+        Locale::De => format!("←→Ausg. ↑↓Lautst. Umsch.±3 {controls} {compact_quit}"),
+        Locale::En => format!("←→output ↑↓vol Shift±3 {controls} {compact_quit}"),
+    };
+    if width >= 96 {
         vec![Line::from(full)]
     } else if width >= 56 {
         vec![Line::from(compact)]
@@ -688,7 +810,7 @@ fn command_legend(width: u16, source: OutputSource, locale: Locale) -> Vec<Line<
         vec![
             Line::from(output_label),
             Line::from(volume_label),
-            Line::from(format!("{controls}  q {quit}")),
+            Line::from(format!("{controls}  q")),
         ]
     }
 }
@@ -699,8 +821,13 @@ fn draw_footer(
     source: OutputSource,
     notice: Option<&str>,
     locale: Locale,
+    colors: Palette,
 ) {
-    let color = if notice.is_some() { AMBER } else { MUTED_TEXT };
+    let color = if notice.is_some() {
+        colors.amber
+    } else {
+        colors.muted_text
+    };
     let paragraph = match notice {
         Some(text) => Paragraph::new(text),
         None => Paragraph::new(command_legend(area.width, source, locale)),
@@ -709,7 +836,7 @@ fn draw_footer(
         paragraph
             .style(Style::default().fg(color))
             .alignment(Alignment::Center)
-            .block(panel_block(tr(locale, "COMMANDES"))),
+            .block(panel_block(tr(locale, "COMMANDES"), colors)),
         area,
     );
 }
@@ -719,10 +846,11 @@ fn draw_too_small(
     area: Rect,
     source: OutputSource,
     state: &OutputState,
-    db: Option<i16>,
     notice: Option<&str>,
     locale: Locale,
+    colors: Palette,
 ) {
+    let db = state.trim.map(|trim| -i16::from(trim));
     let mute = if source.has_mute_mapping() {
         switch_label(state.muted, locale)
     } else {
@@ -737,7 +865,9 @@ fn draw_too_small(
     let help_or_notice = match notice {
         Some(message) => Line::from(Span::styled(
             message,
-            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(colors.amber)
+                .add_modifier(Modifier::BOLD),
         )),
         None => Line::from(Span::styled(
             format!(
@@ -756,16 +886,18 @@ fn draw_too_small(
                 },
                 available_controls(source, locale).join(" "),
             ),
-            Style::default().fg(MUTED_TEXT),
+            Style::default().fg(colors.muted_text),
         )),
     };
     let lines = vec![
         Line::from(vec![
-            Span::styled(source.label(), Style::default().fg(TEXT)),
+            Span::styled(source.label(), Style::default().fg(colors.text)),
             Span::raw("  "),
             Span::styled(
                 db_label,
-                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(colors.green)
+                    .add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(format!("{} {mute}   MONO {mono}", tr(locale, "MUET"))),
@@ -774,7 +906,7 @@ fn draw_too_small(
     frame.render_widget(
         Paragraph::new(lines)
             .alignment(Alignment::Center)
-            .block(panel_block("828 REMOTE")),
+            .block(panel_block("828 REMOTE", colors)),
         area,
     );
 }
@@ -787,24 +919,24 @@ fn switch_label(state: Option<bool>, locale: Locale) -> &'static str {
     }
 }
 
-fn display_block(locale: Locale) -> Block<'static> {
+fn display_block(locale: Locale, colors: Palette) -> Block<'static> {
     Block::default()
         .title(tr(locale, "ÉCRAN 828"))
         .title_alignment(Alignment::Center)
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(DISPLAY_BORDER))
-        .style(Style::default().bg(DISPLAY_BG))
+        .border_style(Style::default().fg(colors.display_border))
+        .style(Style::default().bg(colors.display_background))
 }
 
-fn panel_block(title: &'static str) -> Block<'static> {
+fn panel_block(title: &'static str, colors: Palette) -> Block<'static> {
     Block::default()
         .title(title)
         .title_alignment(Alignment::Center)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER))
-        .style(Style::default().bg(PANEL))
+        .border_style(Style::default().fg(colors.border))
+        .style(Style::default().bg(colors.panel))
 }
 
 #[cfg(test)]
@@ -830,6 +962,7 @@ mod tests {
                     state.trim.map(|trim| -(trim as i16)),
                     None,
                     Locale::Fr,
+                    Theme::default(),
                 )
             })
             .expect("test frame should render");
@@ -863,6 +996,7 @@ mod tests {
                         None,
                         None,
                         locale,
+                        Theme::default(),
                     )
                 })
                 .unwrap();
@@ -897,6 +1031,7 @@ mod tests {
                     OutputSource::Headphones2,
                     [false, true, true],
                     Locale::Fr,
+                    Theme::default(),
                 )
             })
             .unwrap();
@@ -911,6 +1046,45 @@ mod tests {
         assert!(text.contains("[x] HEADPHONES #1"));
         assert!(text.contains("[x] HEADPHONES #2"));
         assert!(text.contains("Espace"));
+    }
+
+    #[test]
+    fn theme_picker_lists_presets_and_documents_preview_controls() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let preview = Theme::Gruvbox;
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    OutputSource::Monitor,
+                    &OutputState::default(),
+                    None,
+                    None,
+                    Locale::Fr,
+                    preview,
+                );
+                draw_theme_picker(frame, preview, Locale::Fr);
+            })
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        for name in [
+            "MOTU Midnight",
+            "Dracula",
+            "Nord",
+            "Gruvbox Dark",
+            "Tokyo Night",
+        ] {
+            assert!(text.contains(name), "missing theme: {name}");
+        }
+        assert!(text.contains("THÈMES DE COULEUR"));
+        assert!(text.contains("Entrée valide"));
     }
 
     #[test]
@@ -979,6 +1153,7 @@ mod tests {
                     Some(-59),
                     None,
                     Locale::Fr,
+                    Theme::default(),
                 )
             })
             .expect("test frame should render");
@@ -1096,7 +1271,7 @@ mod tests {
         assert_eq!(volume_arc_progress(None), None);
         assert!(quiet.contains("N/D"));
         assert!(quiet.contains("1"));
-        let cyan = Color::Rgb(73, 220, 228);
+        let cyan = Theme::default().palette().accent;
         let full_arc = rendered_buffer(100, 30, OutputSource::Monitor, state(0));
         let empty_arc = rendered_buffer(100, 30, OutputSource::Monitor, state(100));
         let cyan_cells = |buffer: &ratatui::buffer::Buffer| {

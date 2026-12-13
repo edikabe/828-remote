@@ -2,6 +2,7 @@ mod command;
 mod locale;
 mod preferences;
 mod protocol;
+mod theme;
 mod ui;
 
 use command::{
@@ -11,13 +12,16 @@ use command::{
 use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use locale::Locale;
-use preferences::{load_last_selected_source, save_last_selected_source};
+use preferences::{
+    load_last_selected_source, load_legacy_theme, remove_legacy_theme, save_last_selected_source,
+};
 use protocol::{Event as DeviceEvent, MeterFrame, decode_event, decode_meter_frame, encode_action};
 use std::{
     env,
     error::Error,
     time::{Duration, Instant},
 };
+use theme::Theme;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -53,6 +57,7 @@ fn decode_key(code: KeyCode, modifiers: KeyModifiers, source: OutputSource) -> O
         })),
         KeyCode::Char('m' | 'M') => Some(KeyInput::Command(ControlCommand::ToggleMute(source))),
         KeyCode::Char('o' | 'O') => Some(KeyInput::Command(ControlCommand::ToggleMono(source))),
+        KeyCode::Char('t' | 'T') => Some(KeyInput::OpenThemePicker),
         KeyCode::Char('q') | KeyCode::Esc => Some(KeyInput::Quit),
         _ => None,
     }
@@ -61,6 +66,7 @@ fn decode_key(code: KeyCode, modifiers: KeyModifiers, source: OutputSource) -> O
 enum KeyInput {
     Command(ControlCommand),
     SelectSource(OutputSource),
+    OpenThemePicker,
     Quit,
 }
 
@@ -228,16 +234,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
             "--help" | "-h" => {
                 let help = match locale {
                     locale::Locale::En => {
-                        "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode and the last selected panel is restored (MONITOR by default). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ changes panel; Space opens the panel list; ↑/↓ adjusts volume; Shift+↑/↓: ±3 dB; m toggles mute when state is known; o toggles MONITOR mono; q/Esc quits.\nDefaults: {HOST}:{PORT}/{SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                        "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode and the last selected panel is restored (MONITOR by default). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ changes panel; Space opens the panel list; ↑/↓ adjusts volume; Shift+↑/↓: ±3 dB; m toggles mute when state is known; o toggles MONITOR mono; t previews color themes (arrows browse, Enter applies, Esc cancels); q/Esc quits.\nDefaults: {HOST}:{PORT}/{SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                     }
                     locale::Locale::Fr => {
-                        "Utilisation : remote-828 [--host HÔTE] [--port PORT] [--serial SÉRIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSans commande, l’application démarre en mode interactif et restaure le dernier panneau sélectionné (MONITOR par défaut). `trace` affiche les trames WebSocket brutes ; `trace --events` affiche les événements candidats de cinq octets, y compris les identifiants inconnus. ←/→ change de panneau ; Espace ouvre la liste ; ↑/↓ règle le volume ; Maj+↑/↓ : ±3 dB ; m active/désactive le muet si l’état est connu ; o active/désactive le mono de MONITOR ; q/Échap quitte.\nValeurs par défaut : {HOST}:{PORT}/{SERIAL}\nVariables d’environnement : MOTU_HOST, MOTU_PORT, MOTU_SERIAL (options CLI prioritaires) ; MOTU_WS_URL remplace l’adresse complète"
+                        "Utilisation : remote-828 [--host HÔTE] [--port PORT] [--serial SÉRIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSans commande, l’application démarre en mode interactif et restaure le dernier panneau sélectionné (MONITOR par défaut). `trace` affiche les trames WebSocket brutes ; `trace --events` affiche les événements candidats de cinq octets, y compris les identifiants inconnus. ←/→ change de panneau ; Espace ouvre la liste ; ↑/↓ règle le volume ; Maj+↑/↓ : ±3 dB ; m active/désactive le muet si l’état est connu ; o active/désactive le mono de MONITOR ; t prévisualise les thèmes (flèches pour parcourir, Entrée valide, Échap annule) ; q/Échap quitte.\nValeurs par défaut : {HOST}:{PORT}/{SERIAL}\nVariables d’environnement : MOTU_HOST, MOTU_PORT, MOTU_SERIAL (options CLI prioritaires) ; MOTU_WS_URL remplace l’adresse complète"
                     }
                     locale::Locale::Es => {
-                        "Uso: remote-828 [--host HOST] [--port PUERTO] [--serial SERIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSin comando se inicia el modo interactivo y se restaura el último panel seleccionado (MONITOR por defecto). `trace` muestra tramas WebSocket sin procesar; `trace --events` muestra eventos candidatos de cinco bytes, incluidos identificadores desconocidos. ←/→ cambia de panel; Espacio abre la lista; ↑/↓ ajusta el volumen; Mayús+↑/↓: ±3 dB; m alterna el silencio si se conoce el estado; o alterna mono en MONITOR; q/Esc sale.\nValores predeterminados: {HOST}:{PORT}/{SERIAL}\nEntorno: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (las opciones CLI tienen prioridad); MOTU_WS_URL reemplaza la URL completa"
+                        "Uso: remote-828 [--host HOST] [--port PUERTO] [--serial SERIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSin comando se inicia el modo interactivo y se restaura el último panel seleccionado (MONITOR por defecto). `trace` muestra tramas WebSocket sin procesar; `trace --events` muestra eventos candidatos de cinco bytes, incluidos identificadores desconocidos. ←/→ cambia de panel; Espacio abre la lista; ↑/↓ ajusta el volumen; Mayús+↑/↓: ±3 dB; m alterna el silencio si se conoce el estado; o alterna mono en MONITOR; t previsualiza temas (flechas para recorrer, Intro aplica, Esc cancela); q/Esc sale.\nValores predeterminados: {HOST}:{PORT}/{SERIAL}\nEntorno: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (las opciones CLI tienen prioridad); MOTU_WS_URL reemplaza la URL completa"
                     }
                     locale::Locale::De => {
-                        "Verwendung: remote-828 [--host HOST] [--port PORT] [--serial SERIENNUMMER] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nOhne Befehl startet der interaktive Modus und stellt den zuletzt gewählten Ausgang wieder her (MONITOR als Vorgabe). `trace` gibt rohe WebSocket-Frames aus; `trace --events` zeigt fünf Byte lange Parameter-Ereigniskandidaten einschließlich unbekannter IDs. ←/→ wechselt den Ausgang; Leertaste öffnet die Ausgangsliste; ↑/↓ regelt die Lautstärke; Umschalt+↑/↓: ±3 dB; m schaltet Stummschaltung um, falls der Status bekannt ist; o schaltet Mono für MONITOR um; q/Esc beendet.\nVorgaben: {HOST}:{PORT}/{SERIAL}\nUmgebung: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI-Optionen haben Vorrang); MOTU_WS_URL ersetzt die vollständige URL"
+                        "Verwendung: remote-828 [--host HOST] [--port PORT] [--serial SERIENNUMMER] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nOhne Befehl startet der interaktive Modus und stellt den zuletzt gewählten Ausgang wieder her (MONITOR als Vorgabe). `trace` gibt rohe WebSocket-Frames aus; `trace --events` zeigt fünf Byte lange Parameter-Ereigniskandidaten einschließlich unbekannter IDs. ←/→ wechselt den Ausgang; Leertaste öffnet die Ausgangsliste; ↑/↓ regelt die Lautstärke; Umschalt+↑/↓: ±3 dB; m schaltet Stummschaltung um, falls der Status bekannt ist; o schaltet Mono für MONITOR um; t zeigt Farbthemen als Vorschau (Pfeile wählen, Enter übernimmt, Esc bricht ab); q/Esc beendet.\nVorgaben: {HOST}:{PORT}/{SERIAL}\nUmgebung: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI-Optionen haben Vorrang); MOTU_WS_URL ersetzt die vollständige URL"
                     }
                 };
                 println!(
@@ -268,6 +274,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         _ => OutputSource::Monitor,
+    };
+    let initial_theme = if matches!(mode, Mode::Interactive) {
+        load_interactive_theme()
+    } else {
+        Theme::default()
     };
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
     println!("{}", locale.text("CONNECTING").replace("{URL}", &url));
@@ -349,10 +360,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await;
     }
     if matches!(mode, Mode::Interactive) {
-        show_splash().await?;
+        show_splash(initial_theme).await?;
     }
     match mode {
-        Mode::Interactive => run_interactive(socket, state, initial_source).await?,
+        Mode::Interactive => run_interactive(socket, state, initial_source, initial_theme).await?,
         Mode::Trace(format) => run_trace(socket, format, locale).await?,
         Mode::Command(command) => run_one_shot(socket, state, command, locale).await?,
     }
@@ -649,20 +660,21 @@ where
     Ok(())
 }
 
-async fn show_splash() -> Result<(), Box<dyn Error>> {
+async fn show_splash(theme: Theme) -> Result<(), Box<dyn Error>> {
     let mut terminal = ratatui::init();
     let _restore_tui = RestoreTui;
+    let colors = theme.palette();
     for frame_index in 0..20 {
         terminal.draw(|frame| {
             use ratatui::{
                 layout::{Alignment, Constraint, Direction, Layout},
-                style::{Color, Modifier, Style},
+                style::{Modifier, Style},
                 text::{Line, Span},
                 widgets::{Block, Borders, Paragraph},
             };
             let area = frame.area();
             frame.render_widget(
-                Block::default().style(Style::default().bg(Color::Rgb(12, 17, 26))),
+                Block::default().style(Style::default().bg(colors.background)),
                 area,
             );
             let [content] = Layout::default()
@@ -678,19 +690,16 @@ async fn show_splash() -> Result<(), Box<dyn Error>> {
             ];
             let wave = bars[frame_index % bars.len()];
             let lines = vec![
-                Line::from(Span::styled(
-                    wave,
-                    Style::default().fg(Color::Rgb(73, 220, 228)),
-                )),
+                Line::from(Span::styled(wave, Style::default().fg(colors.accent))),
                 Line::from(Span::styled(
                     "MOTU Remote",
                     Style::default()
-                        .fg(Color::White)
+                        .fg(colors.text)
                         .add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
                     format!("v{}", env!("CARGO_PKG_VERSION")),
-                    Style::default().fg(Color::Rgb(137, 155, 175)),
+                    Style::default().fg(colors.muted_text),
                 )),
             ];
             frame.render_widget(
@@ -709,6 +718,7 @@ async fn run_interactive<S>(
     socket: tokio_tungstenite::WebSocketStream<S>,
     mut state: ControlState,
     initial_source: OutputSource,
+    initial_theme: Theme,
 ) -> Result<(), Box<dyn Error>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -729,9 +739,20 @@ where
     let mut picker_open = false;
     let mut picker_source = selected_source;
     let mut picker_enabled = enabled_sources;
+    let mut selected_theme = initial_theme;
+    let mut theme_picker_open = false;
+    let mut theme_choice = selected_theme;
     let mut held_arrow: Option<HeldArrow> = None;
     let mut notice: Option<(String, Instant)> = None;
-    draw_tui(&mut terminal, &state, selected_source, None, None)?;
+    draw_tui(
+        &mut terminal,
+        &state,
+        selected_source,
+        None,
+        None,
+        selected_theme,
+        None,
+    )?;
 
     loop {
         tokio::select! {
@@ -748,7 +769,7 @@ where
                             }
                             KeyEventKind::Press | KeyEventKind::Repeat => {
                                 let plain_arrow = arrow_direction(key.code)
-                                    .filter(|_| key.modifiers == KeyModifiers::NONE && !picker_open);
+                                    .filter(|_| key.modifiers == KeyModifiers::NONE && !picker_open && !theme_picker_open);
                                 if let Some(direction) = plain_arrow {
                                     let is_repeat = held_arrow.is_some_and(|held| {
                                         held.source == selected_source
@@ -786,10 +807,38 @@ where
                                             selected_source,
                                             notice.as_ref().map(|(message, _)| message.as_str()),
                                             Some((picker_open, picker_source, picker_enabled)),
+                                            selected_theme,
+                                            theme_picker_open.then_some(theme_choice),
                                         )?;
                                     }
                                 } else if key.kind == KeyEventKind::Press {
                                     held_arrow = None;
+                                    if theme_picker_open {
+                                        match key.code {
+                                            KeyCode::Esc => theme_picker_open = false,
+                                            KeyCode::Up | KeyCode::Left => theme_choice = theme_choice.next(false),
+                                            KeyCode::Down | KeyCode::Right => theme_choice = theme_choice.next(true),
+                                            KeyCode::Enter => {
+                                                theme_picker_open = false;
+                                                selected_theme = theme_choice;
+                                                notice = Locale::save_theme(selected_theme).err().map(|error| (
+                                                    Locale::current().text("SAVE_THEME_ERROR").replace("{ERROR}", &error.to_string()),
+                                                    now + Duration::from_secs(2),
+                                                ));
+                                            }
+                                            _ => {}
+                                        }
+                                        draw_tui(
+                                            &mut terminal,
+                                            &state,
+                                            selected_source,
+                                            notice.as_ref().map(|(message, _)| message.as_str()),
+                                            Some((picker_open, picker_source, picker_enabled)),
+                                            selected_theme,
+                                            theme_picker_open.then_some(theme_choice),
+                                        )?;
+                                        continue;
+                                    }
                                     if picker_open {
                                         match key.code {
                                             KeyCode::Esc => {
@@ -822,18 +871,48 @@ where
                                             }
                                             _ => {}
                                         }
-                                        draw_tui(&mut terminal, &state, selected_source, notice.as_ref().map(|(message, _)| message.as_str()), Some((picker_open, picker_source, picker_enabled)))?;
+                                        draw_tui(
+                                            &mut terminal,
+                                            &state,
+                                            selected_source,
+                                            notice.as_ref().map(|(message, _)| message.as_str()),
+                                            Some((picker_open, picker_source, picker_enabled)),
+                                            selected_theme,
+                                            None,
+                                        )?;
                                         continue;
                                     }
                                     if key.code == KeyCode::Char(' ') {
                                         picker_open = true;
                                         picker_source = selected_source;
                                         picker_enabled = enabled_sources;
-                                        draw_tui(&mut terminal, &state, selected_source, None, Some((true, picker_source, picker_enabled)))?;
+                                        draw_tui(
+                                            &mut terminal,
+                                            &state,
+                                            selected_source,
+                                            None,
+                                            Some((true, picker_source, picker_enabled)),
+                                            selected_theme,
+                                            None,
+                                        )?;
                                         continue;
                                     }
                                     match decode_key(key.code, key.modifiers, selected_source) {
                                         Some(KeyInput::Quit) => break,
+                                        Some(KeyInput::OpenThemePicker) => {
+                                            theme_picker_open = true;
+                                            theme_choice = selected_theme;
+                                            notice = None;
+                                            draw_tui(
+                                                &mut terminal,
+                                                &state,
+                                                selected_source,
+                                                None,
+                                                Some((picker_open, picker_source, picker_enabled)),
+                                                selected_theme,
+                                                Some(theme_choice),
+                                            )?;
+                                        }
                                         Some(KeyInput::SelectSource(source)) => {
                                             let forward = source == selected_source.next();
                                             selected_source = next_enabled_source(selected_source, forward, enabled_sources);
@@ -850,6 +929,8 @@ where
                                                 selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
                                                 Some((picker_open, picker_source, picker_enabled)),
+                                                selected_theme,
+                                                None,
                                             )?;
                                         }
                                         Some(KeyInput::Command(command)) => {
@@ -865,6 +946,8 @@ where
                                                 selected_source,
                                                 notice.as_ref().map(|(message, _)| message.as_str()),
                                                 Some((picker_open, picker_source, picker_enabled)),
+                                                selected_theme,
+                                                None,
                                             )?;
                                         }
                                         None => {}
@@ -880,6 +963,8 @@ where
                             selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
                             Some((picker_open, picker_source, picker_enabled)),
+                            selected_theme,
+                            theme_picker_open.then_some(theme_choice),
                         )?;
                     }
                     Some(Ok(_)) => {}
@@ -902,6 +987,8 @@ where
                             selected_source,
                             notice.as_ref().map(|(message, _)| message.as_str()),
                             Some((picker_open, picker_source, picker_enabled)),
+                            selected_theme,
+                            theme_picker_open.then_some(theme_choice),
                         )?;
                     }
                     Some(Ok(Message::Ping(data))) => sink.send(Message::Pong(data)).await?,
@@ -949,6 +1036,8 @@ where
                         selected_source,
                         notice.as_ref().map(|(message, _)| message.as_str()),
                         Some((picker_open, picker_source, picker_enabled)),
+                        selected_theme,
+                        theme_picker_open.then_some(theme_choice),
                     )?;
                 }
             }
@@ -957,6 +1046,24 @@ where
 
     let _ = sink.close().await;
     Ok(())
+}
+
+fn load_interactive_theme() -> Theme {
+    if let Some(theme) = Locale::load_theme() {
+        let _ = remove_legacy_theme();
+        return theme;
+    }
+    let Some(theme) = load_legacy_theme() else {
+        return Theme::default();
+    };
+    let home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(std::path::PathBuf::from);
+    if Locale::config_path(home.as_deref()).is_some() && Locale::save_theme(theme).is_ok() {
+        let _ = remove_legacy_theme();
+    }
+    theme
 }
 
 fn source_index(source: OutputSource) -> usize {
@@ -1030,13 +1137,19 @@ fn draw_tui(
     source: OutputSource,
     notice: Option<&str>,
     picker: Option<(bool, OutputSource, [bool; 3])>,
+    theme: Theme,
+    theme_preview: Option<Theme>,
 ) -> Result<(), Box<dyn Error>> {
+    let theme = theme_preview.unwrap_or(theme);
     let output = state.output(source);
     let db = output.trim.map(trim_to_db);
     terminal.draw(|frame| {
-        ui::draw(frame, source, output, db, notice, Locale::current());
+        ui::draw(frame, source, output, db, notice, Locale::current(), theme);
         if let Some((true, highlighted, enabled)) = picker {
-            ui::draw_source_picker(frame, highlighted, enabled, Locale::current());
+            ui::draw_source_picker(frame, highlighted, enabled, Locale::current(), theme);
+        }
+        if theme_preview.is_some() {
+            ui::draw_theme_picker(frame, theme, Locale::current());
         }
     })?;
     Ok(())
@@ -1078,6 +1191,26 @@ mod tests {
         assert_eq!(
             format_binary_frame(&[0x04, 0x04, 0, 0x0a, 1]),
             "04 04 00 0a 01"
+        );
+    }
+
+    #[test]
+    fn theme_picker_shortcut_accepts_t_and_uppercase_t() {
+        assert_eq!(
+            decode_key(
+                KeyCode::Char('t'),
+                KeyModifiers::NONE,
+                OutputSource::Monitor
+            ),
+            Some(KeyInput::OpenThemePicker)
+        );
+        assert_eq!(
+            decode_key(
+                KeyCode::Char('T'),
+                KeyModifiers::SHIFT,
+                OutputSource::Monitor
+            ),
+            Some(KeyInput::OpenThemePicker)
         );
     }
 
