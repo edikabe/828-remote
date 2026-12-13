@@ -30,8 +30,13 @@ Die vom Programm erkannten Parameterereignisse sind fünf Byte lang: vier Byte I
 | MONITOR Mono/Stereo | `139a0000` | Im Ereignis beobachteter Binärwert; Umschalten nur bei bekanntem Zustand erlaubt | ID vom Benutzer bestätigt; Polarität und Hardwarewirkung müssen noch geprüft werden |
 | MONITOR-Mute | `139b0000` | Im Ereignis beobachteter Binärwert; Umschalten nur bei bekanntem Zustand erlaubt | ID, Polarität und Hardwarewirkung müssen noch geprüft werden |
 | Trim Headphones #1 | `1388000f`, `1388000b` | Beide IDs werden mit demselben Trim-Wert 0–100 geschrieben, entsprechend den zwei `PHONES 1`-Zuordnungen in CueMix-Bridge | Aus dem Bridge abgeleitete Kandidaten; Verhältnis der IDs und Hardwareverhalten sind an der 828 des Benutzers nicht geprüft |
-| Mute Headphones #1 | `0404000a` | Binärkandidat: 1 = ON, 0 = OFF; Umschalten nur bei bekanntem Zustand erlaubt | In CueMix-Bridge als `HP1 MUTE` bezeichnet; Hardwarewirkung an der 828 des Benutzers nicht geprüft |
-| Mono/Stereo Headphones #1 | — | In der untersuchten CueMix-Bridge-Konfiguration wurde keine Zuordnung gefunden; die Oberfläche zeigt `N/A` und sendet keinen Befehl | Nicht verfügbar, bis eine Parameter-ID ermittelt ist |
+| Mute Headphones #1 | `0404000a` | Binärzustand 0/1; diese ID gefolgt von `00 01` und 0/1 wird nur bei bekanntem Zustand geschrieben; CueMix-Bridge nennt sie `HP1 MUTE` (`type: 1`) | Trace des Benutzers erfasste bei zwei CueMix-Mute-Umschaltungen `01` und danach `00`; Wirkung der Schreibvorgänge aus der Anwendung muss noch getestet werden |
+| Fader `PHONES MIXES` | `03f801cc`, `03f80224` | CueMix-Bridge bezeichnet beide als `16A-IN HEADPHONES`; es sind 8-Byte-Hi-Res-Faderparameter, keine Mute-Tasten | Diese Einträge liefern keine alternative Mute-ID |
+| Mono/Stereo Headphones #1 | — | Der Benutzer bestätigt, dass dieser Ausgang keine Mono-Steuerung hat; die Oberfläche zeigt `N/A` und sendet keinen Befehl | Vom Benutzer bestätigt; CueMix-Bridge enthält ebenfalls keine HP1-Mono-Zuordnung |
+
+## Unbekannte Parameterereignisse erfassen
+
+Führe `mise run control -- trace` bei geöffnetem CueMix 5 aus und betätige dann den Mute-Schalter von Headphones #1 in CueMix. Der Trace-Modus verbindet sich als passiver WebSocket-Client und gibt empfangene Binärframes hexadezimal aus; er schreibt keine CueMix-Parameter. Wenn CueMix die Zustandsänderung an verbundene Clients sendet, suche im Frame nach einer neuen ID. Dies ist kein transparenter Proxy und kann keinen Verkehr sehen, den CueMix nicht an verbundene Clients sendet; erscheint kein Ereignis, ist ein Proxy oder Mitschnitt im tatsächlichen CueMix-zu-Dienst-Pfad erforderlich.
 
 Das Programm zeigt `dB = -trim` an. Der Benutzer hat diese Beziehung für MONITOR in CueMix 5 empirisch überprüft; sie ist keine von MOTU veröffentlichte Umrechnung. CueMix-Bridge bezeichnet beide Kopfhörer-Trim-IDs als `PHONES 1`, dokumentiert aber weder ihr Verhältnis noch, ob die dB-Umrechnung von MONITOR für Headphones #1 gilt; dessen dB-Anzeige ist vorläufig.
 
@@ -42,8 +47,10 @@ IDs, Encoder und Decoder sind in `src/protocol.rs` zentralisiert. Steuerungsabsi
 - Der WebSocket und das Binärformat sind nicht offiziell dokumentiert, können sich ändern und sind nicht versions- oder modellübergreifend garantiert.
 - Ein lokaler Dienst ist nicht automatisch über das Netzwerk erreichbar. Diesen WebSocket nicht direkt dem Internet oder einem nicht vertrauenswürdigen Netzwerk aussetzen.
 - Erkennung, Authentifizierung, Berechtigungen, Versionsaushandlung und eine allgemeine Abfrage des Anfangszustands sind hier nicht spezifiziert.
-- Mute- und MONO-Umschaltungen erfordern einen bekannten Zustand; das Programm rät ihn nicht. Der Mute-Zustand wird für MONITOR und Headphones #1 getrennt verfolgt. Die untersuchte CueMix-Bridge-Zuordnung enthält keinen Mono/Stereo-Parameter für Headphones #1; das Programm markiert ihn als nicht verfügbar, statt die MONITOR-Mono-ID wiederzuverwenden.
-- Die Trim-/Mute-IDs für Headphones #1 stammen aus einem Community-Projekt, nicht aus einer offiziellen MOTU-API, und wurden noch nicht an der 828 des Benutzers getestet.
+- Mute- und MONO-Umschaltungen erfordern einen bekannten Zustand; das Programm rät ihn nicht. Der Trace des Benutzers erfasste die Headphones-#1-Mute-ID `0404000a`; die Anwendung kann diesen Zustand nun verfolgen und unter dieser ID schreiben, der Schreibvorgang aus der Anwendung muss aber noch an der 828 getestet werden.
+- Im Abschnitt `PHONES MIXES` listet CueMix-Bridge `03f801cc` und `03f80224` als `16A-IN HEADPHONES`-Fader, nicht als Mute-Steuerungen. In der untersuchten CueMix-5-Zuordnung wurde keine andere HP1-Mute-ID gefunden.
+- Der Benutzer bestätigt, dass Headphones #1 keine Mono-Steuerung besitzt; das Programm markiert sie als nicht verfügbar, statt die MONITOR-Mono-ID wiederzuverwenden.
+- Headphones-#1-Trim-IDs bleiben Community-Kandidaten, keine offizielle MOTU-API, und wurden an der 828 des Benutzers nicht getestet.
 - Die offizielle Unterstützung der Netzwerksteuerung über CueMix 5 garantiert keine Unterstützung für die vom Prototyp verwendete lokale WebSocket-API.
 
 ## Community-Referenz

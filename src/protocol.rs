@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_both_headphones_one_trim_parameters_and_scoped_mute() {
+    fn encodes_both_headphones_one_trim_and_mute_and_rejects_unmapped_mono() {
         assert_eq!(
             encode_action(ControlAction::SetVolume {
                 source: OutputSource::Headphones1,

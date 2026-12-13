@@ -17,7 +17,7 @@ Ein großes Dankeschön an das Community-Projekt [CueMix-Bridge](https://github.
 
 ## Erster Schritt: lokaler Rust-Prototyp
 
-Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das Cargo-Paket heißt `remote-828`, da Rust keine Paketnamen erlaubt, die mit einer Ziffer beginnen. Ohne Befehl öffnet es ein kompaktes, zentriertes Ratatui-Karussell für MONITOR und HEADPHONES #1 mit einer LCD-Anzeige und einer cyanfarbenen Teilkreisanzeige in dB, inspiriert vom Ausgangsdial des 828-Frontdisplays. Der Bogen zeigt die Lautstärkeeinstellung und keinen Live-Audiopegel; Mute-/Mono-Status gelten für den ausgewählten Ausgang. ←/→ wählt den Ausgang; ↑/↓ regelt dessen Lautstärke, `m` schaltet dessen Mute und `o` schaltet MONITOR zwischen Mono und Stereo. Mono für HEADPHONES #1 ist nicht verfügbar, da keine Parameter-ID gefunden wurde. Beim Halten wiederholt ↑/↓ alle 250 ms, sobald das Terminal Tastenwiederholung meldet, und beschleunigt nach 1/3/5 Sekunden auf 2/3/5 dB; Umschalt+↑/↓ ändert den Pegel um 3 dB. Mit `q` oder Esc wird das Programm beendet.
+Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das Cargo-Paket heißt `remote-828`, da Rust keine Paketnamen erlaubt, die mit einer Ziffer beginnen. Ohne Befehl öffnet es ein kompaktes, zentriertes Ratatui-Karussell für MONITOR und HEADPHONES #1 mit einer LCD-Anzeige und einer cyanfarbenen Teilkreisanzeige in dB, inspiriert vom Ausgangsdial des 828-Frontdisplays. Der Bogen zeigt die Lautstärkeeinstellung und keinen Live-Audiopegel; der Status hängt vom ausgewählten Ausgang ab. ←/→ wählt den Ausgang; ↑/↓ regelt dessen Lautstärke, `m` schaltet Mute des ausgewählten Ausgangs um, wenn sein Zustand bekannt ist, und `o` schaltet MONITOR zwischen Mono und Stereo. Beim Halten wiederholt ↑/↓ alle 250 ms, sobald das Terminal Tastenwiederholung meldet, und beschleunigt nach 1/3/5 Sekunden auf 2/3/5 dB; Umschalt+↑/↓ ändert den Pegel um 3 dB. Mit `q` oder Esc wird das Programm beendet.
 
 Der Benutzer hat die Zuordnung `dB = -trim` auf seiner 828 empirisch bestätigt. Sie ist eine Beobachtung und keine offizielle MOTU-Protokollspezifikation.
 
@@ -26,9 +26,23 @@ mise install
 mise run build
 mise run control --
 mise run control -- interactive
+mise run control -- trace
 ```
 
-Die Taste `m` schaltet Mute des ausgewählten Ausgangs nur um, wenn CueMix dessen Zustand übermittelt hat; MONITOR und HEADPHONES #1 werden getrennt verfolgt. Die Trim-IDs `1388000f`/`1388000b` und Mute-ID `0404000a` für Headphones #1 stammen aus der Community-Zuordnung CueMix-Bridge und müssen an dieser 828 noch geprüft werden. Eine Mono-ID für Headphones #1 wurde nicht gefunden; `o` sendet in diesem Panel daher keinen Befehl. Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt, aber ihre Hardwarewirkung/Polarität und die MONITOR-Mute-ID `139b0000` sind noch nicht verifiziert. Die Einzelbefehle `mute`/`unmute` und `toggle-mono` gelten weiterhin für MONITOR; `up` und `down` sind ebenfalls verfügbar.
+## Live-Protokoll-Trace
+
+Führe `mise run control -- trace` aus, um eine passive WebSocket-Verbindung herzustellen. Der Trace schreibt keine CueMix-Parameter und schaltet sich nicht zwischen CueMix und dessen Dienst; er gibt empfangene Binärframes hexadezimal aus. Die Rohdaten enthalten auch große, nicht direkt relevante Anzeige-/Zustandsframes. Das ist bei der Erkundung des undokumentierten Protokolls hilfreich, kann aber unübersichtlich sein.
+
+Auf dieser 828 erzeugten zwei Klicks auf Mute für Headphones #1 diese fünf Byte langen Zustandsereignisse:
+
+```text
+04 04 00 0a 01
+04 04 00 0a 00
+```
+
+Damit sind die HP1-Mute-ID `0404000a` und die auf diesem Gerät beobachteten Zustandswerte bestätigt. Das Programm verfolgt diesen Zustand und kann Schreibvorgänge mit derselben ID senden; deren Wirkung muss jedoch noch an der Hardware getestet werden. Eine gefilterte Live-Ansicht könnte große Frames ausblenden und unbekannte Parameter-IDs weiterhin zur Entdeckung anzeigen; der Roh-Trace sollte verfügbar bleiben.
+
+Die Trim-IDs `1388000f`/`1388000b` für Headphones #1 bleiben ungeprüfte Community-Kandidaten; laut Benutzer hat dieser Ausgang keine Mono-Steuerung. Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt, aber ihre Hardwarewirkung/Polarität und die MONITOR-Mute-ID `139b0000` sind noch nicht verifiziert. Die Einzelbefehle `mute`/`unmute` und `toggle-mono` gelten weiterhin für MONITOR; `up` und `down` sind ebenfalls verfügbar.
 
 Die Beispiel-Seriennummer `828E0000XX` ist fiktiv; ersetze sie mit `--serial` oder `MOTU_SERIAL` durch deine eigene. Standardmäßig verwendet die Anwendung `127.0.0.1:1281`:
 

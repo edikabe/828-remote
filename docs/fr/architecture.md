@@ -6,7 +6,7 @@ Les responsabilités doivent rester séparées : la télécommande physique ne c
 
 ## État actuel
 
-Le prototype `828-remote` est un programme Rust lancé sur l’ordinateur où fonctionne CueMix 5. Il se connecte au WebSocket local de CueMix et propose un carrousel MONITOR / HEADPHONES #1. Le volume et l’état du mute dépendent de la sortie sélectionnée. Les identifiants trim/mute Headphones #1 viennent d’un projet communautaire et restent à valider sur la carte ; aucun paramètre mono Headphones #1 n’est connu, donc ce contrôle est indiqué comme indisponible.
+Le prototype `828-remote` est un programme Rust lancé sur l’ordinateur où fonctionne CueMix 5. Il se connecte au WebSocket local de CueMix et propose un carrousel MONITOR / HEADPHONES #1. Le volume et le mute dépendent de la sortie sélectionnée ; le mute ne bascule qu’une fois son état connu. L’identifiant HP1 `0404000a` de CueMix-Bridge a été capturé dans les événements de la 828 de l’utilisateur ; le programme le suit et peut envoyer des écritures avec cet ID, mais leur effet matériel doit encore être testé depuis le programme. L’utilisateur confirme que Headphones #1 n’a pas de contrôle mono ; l’interface l’indique comme indisponible. Les trims Headphones #1 restent des candidats communautaires à valider sur la carte.
 
 Le code est réparti par responsabilité : `src/command.rs` définit l’enum `ControlCommand`, l’état de contrôle et le trait synchrone `Command`, qui applique une intention et produit éventuellement une action abstraite. Le parseur CLI et le décodeur clavier traduisent leurs déclencheurs en cette même enum ; ils ne construisent pas de trames. `src/protocol.rs` centralise les identifiants CueMix nommés, l’encodage des actions et le décodage des événements. `src/main.rs` orchestre les déclencheurs, le transport WebSocket et les événements clavier ; `src/ui.rs` dessine le carrousel de sorties Ratatui compact et centré. Ainsi, une future source réseau pourra appeler la même couche de commandes sans dépendre des touches ni du protocole binaire.
 
@@ -16,7 +16,7 @@ L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son e
 
 ### 1. Interfaces de commande
 
-- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et carrousel Ratatui compact et centré avec un écran LCD inspiré de l’afficheur frontal de la 828. Son cadran dB à arc cyan s’inspire du cadran de sortie de la face avant de la 828 et représente le réglage de volume, pas les données d’un vumètre. L’état MUTE/MONO dépend de la sortie MONITOR ou HEADPHONES #1 sélectionnée. Présente les états et les erreurs à l’utilisateur.
+- **CLI locale (existante)** : paramètres de connexion, commandes ponctuelles (`up`, `down`, `mute`, `unmute`) et carrousel Ratatui compact et centré avec un écran LCD inspiré de l’afficheur frontal de la 828. Son cadran dB à arc cyan s’inspire du cadran de sortie de la face avant de la 828 et représente le réglage de volume, pas les données d’un vumètre. L’état MUTE/MONO MONITOR est suivi pour MONITOR ; le MUTE Headphones #1 ne bascule que si son état est connu, et cette sortie n’a pas de contrôle MONO. Présente les états et les erreurs à l’utilisateur.
 - **API réseau (future)** : reçoit des commandes de la télécommande ESP32 et retourne l’état utile. Elle expose des opérations métier stables, pas des identifiants CueMix ni des octets de protocole.
 - Les interfaces appellent la couche de contrôle ; elles ne parlent pas directement au WebSocket CueMix.
 

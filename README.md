@@ -17,7 +17,7 @@ A big thank-you to the community project [CueMix-Bridge](https://github.com/Rade
 
 ## First step: local Rust prototype
 
-The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITOR and HEADPHONES #1, with a cyan partial-arc dB gauge inspired by the 828 front-panel output dial. The arc shows the volume setting, not live audio levels. Mute/Mono status is specific to the selected output. Use ←/→ to select an output; ↑/↓ adjusts its volume, `m` toggles its mute, and `o` toggles MONITOR mono/stereo. Headphones #1 mono is currently unavailable because no parameter ID has been identified. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit.
+The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITOR and HEADPHONES #1, with a cyan partial-arc dB gauge inspired by the 828 front-panel output dial. The arc shows the volume setting, not live audio levels. Mute/Mono status is specific to the selected output. Use ←/→ to select an output; ↑/↓ adjusts its volume, `m` toggles mute for the selected output when its state is known, and `o` toggles MONITOR mono/stereo. The user confirms Headphones #1 has no mono control. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit.
 
 The `dB = -trim` mapping was empirically confirmed by the user for MONITOR on their 828. The Headphones #1 readout uses the same mapping provisionally; its trim IDs and dB relationship have not been verified on the device. These are observations, not an official MOTU protocol specification.
 
@@ -26,9 +26,23 @@ mise install
 mise run build
 mise run control --
 mise run control -- interactive
+mise run control -- trace
 ```
 
-The interactive `m` key toggles mute for the selected output only when its state has been received from CueMix; MONITOR and HEADPHONES #1 states are tracked separately. Headphones #1 trim IDs `1388000f`/`1388000b` and mute ID `0404000a` come from the community CueMix-Bridge mapping and remain unverified on this 828. No Headphones #1 mono ID was found, so `o` does not send a command for that panel. The MONITOR MONO ID `139a0000` was confirmed by the user, but its hardware effect/polarity and MONITOR mute ID `139b0000` remain unverified. One-shot `mute`/`unmute` and `toggle-mono` still target MONITOR; one-shot `up` and `down` are also available.
+## Live protocol trace
+
+Run `mise run control -- trace` to connect as a passive WebSocket client. Trace does not write CueMix parameters or sit between CueMix and the service; it prints received binary frames in hexadecimal. The raw output includes unrelated bulk display/state frames as well, which is useful when exploring the undocumented protocol but can be noisy.
+
+On this 828, clicking the Headphones #1 mute twice produced these five-byte state events:
+
+```text
+04 04 00 0a 01
+04 04 00 0a 00
+```
+
+This confirms the HP1 mute parameter ID `0404000a` and the observed state values on this device. The app now tracks this state and can send writes for it, but the effect of writes from 828-remote still needs a hardware test. A filtered live view could later hide bulk frames while keeping unknown parameter IDs visible for discovery; the raw trace should remain available.
+
+The Headphones #1 trim IDs `1388000f`/`1388000b` remain community-derived and unverified, and the user confirms this output has no mono control. The user confirmed the MONITOR MONO ID `139a0000`, but its hardware effect/polarity and the MONITOR mute ID `139b0000` remain unverified. One-shot `mute`/`unmute` and `toggle-mono` still target MONITOR; one-shot `up` and `down` are also available.
 
 The example device serial is the fictional placeholder `828E0000XX`; replace it with your own serial using `--serial` or `MOTU_SERIAL`. The application defaults to `127.0.0.1:1281`:
 

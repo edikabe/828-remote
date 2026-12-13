@@ -6,7 +6,7 @@ Responsibilities should remain separate: the physical remote must not know CueMi
 
 ## Current state
 
-The `828-remote` prototype is a Rust program that runs on the computer where CueMix 5 is running. It connects to CueMix's local WebSocket and provides a carousel for MONITOR and HEADPHONES #1. Volume and mute state are scoped to the selected output. The Headphones #1 trim/mute IDs are community-derived and still need hardware validation; no Headphones #1 mono parameter is known, so that control is marked unavailable.
+The `828-remote` prototype is a Rust program that runs on the computer where CueMix 5 is running. It connects to CueMix's local WebSocket and provides a carousel for MONITOR and HEADPHONES #1. Volume and mute are scoped to the selected output; mute is toggled only after its state is known. CueMix-Bridge's `0404000a` HP1 mute ID was captured in state events on the user's 828; the app now tracks it and can send writes under that ID, though app-side hardware behavior remains to be tested. The user confirms Headphones #1 has no mono control, and the UI marks it unavailable. Headphones #1 trim IDs remain community-derived and still need hardware validation.
 
 Code is separated by responsibility: `src/command.rs` defines the `ControlCommand` enum, control state, and synchronous `Command` trait, which applies an intent and may produce an abstract action. The CLI parser and keyboard decoder translate their triggers into the same enum; neither constructs protocol frames. `src/protocol.rs` centralizes named CueMix parameter IDs, action encoding, and event decoding. `src/main.rs` orchestrates triggers, WebSocket transport, and terminal input/events; `src/ui.rs` renders the compact, centered Ratatui output carousel. A future network input can therefore call the same command layer without depending on keyboard input or the binary protocol.
 
@@ -16,7 +16,7 @@ The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, p
 
 ### 1. Command interfaces
 
-- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui carousel with an 828 front-panel-inspired LCD display. Its cyan partial-arc dB gauge is inspired by the 828 front-panel output dial and reflects the volume setting, not audio-meter data. MUTE/MONO state is scoped to MONITOR or HEADPHONES #1. Presents state and errors to the user.
+- **Local CLI (existing):** connection settings, one-shot commands (`up`, `down`, `mute`, `unmute`), and a compact, centered Ratatui carousel with an 828 front-panel-inspired LCD display. Its cyan partial-arc dB gauge is inspired by the 828 front-panel output dial and reflects the volume setting, not audio-meter data. MONITOR MUTE/MONO state is tracked for MONITOR; Headphones #1 MUTE is controlled only when its state is known, and Headphones #1 has no MONO control. Presents state and errors to the user.
 - **Network API (future):** receives commands from the ESP32 remote and returns useful state. It exposes stable domain operations, not CueMix IDs or protocol bytes.
 - Interfaces call the control layer; they do not talk to the CueMix WebSocket directly.
 

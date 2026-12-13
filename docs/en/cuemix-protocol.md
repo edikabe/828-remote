@@ -30,8 +30,13 @@ Parameter events recognized by the program are five bytes: the four-byte ID foll
 | MONITOR mono/stereo | `139a0000` | Binary value observed in the event; toggling is allowed only when state is known | ID confirmed by the user; polarity and hardware effect still need verification |
 | MONITOR mute | `139b0000` | Binary value observed in the event; toggling is allowed only when state is known | ID, polarity, and hardware effect still need verification |
 | Headphones #1 trim | `1388000f`, `1388000b` | Both IDs are written with the same 0–100 trim, following CueMix-Bridge's two `PHONES 1` mappings | Bridge-derived candidates; relationship between IDs and hardware behavior are not verified on the user's 828 |
-| Headphones #1 mute | `0404000a` | Binary candidate: 1 = ON, 0 = OFF; toggling is allowed only when state is known | Labeled `HP1 MUTE` in CueMix-Bridge; hardware behavior is not verified on the user's 828 |
-| Headphones #1 mono/stereo | — | No mapping found in the inspected CueMix-Bridge config; UI shows `N/A` and sends no command | Unsupported until a parameter ID is identified |
+| Headphones #1 mute | `0404000a` | Binary state 0/1; writes this ID plus `00 01` and 0/1 only when state is known; Bridge labels it `HP1 MUTE` (`type: 1`) | User trace captured `01` then `00` during two CueMix toggles; effect of app-side writes remains untested |
+| `PHONES MIXES` faders | `03f801cc`, `03f80224` | CueMix-Bridge labels both `16A-IN HEADPHONES`; handled as 8-byte hi-res fader parameters, not mute buttons | No alternate mute ID is identified by these entries |
+| Headphones #1 mono/stereo | — | The user confirms this output has no mono control; UI shows `N/A` and sends no command | Confirmed by the user; CueMix-Bridge also has no HP1 mono mapping |
+
+## Capturing unknown parameter events
+
+Run `mise run control -- trace` with CueMix 5 open, then click the Headphones #1 mute in CueMix. Trace mode connects as a passive WebSocket client and prints received binary frames as hexadecimal; it does not send CueMix parameter writes. If CueMix broadcasts the state change, inspect the frame for a new ID. This is not a transparent proxy and cannot see traffic that CueMix does not broadcast to connected clients; if no event appears, a proxy or packet capture in the actual CueMix-to-service path will be needed.
 
 The program displays `dB = -trim`. The user empirically verified this relationship for MONITOR in CueMix 5; it is not an official conversion published by MOTU. CueMix-Bridge labels both headphone trim IDs `PHONES 1`, but does not document their relationship or confirm that the MONITOR dB mapping applies to Headphones #1; the headphone readout is provisional.
 
@@ -42,8 +47,10 @@ IDs, encoders, and decoders are centralized in `src/protocol.rs`. Control intent
 - The WebSocket and binary format are not officially documented, may change, and are not guaranteed to be compatible across CueMix 5 versions or MOTU models.
 - A local service does not imply network accessibility. Do not expose this WebSocket directly to the internet or an untrusted network.
 - Discovery, authentication, permissions, version negotiation, and a general initial-state query are not specified here.
-- Mute and MONO toggles require a known state; the program refuses to guess. Mute state is tracked independently for MONITOR and Headphones #1. The inspected CueMix-Bridge mapping contains no Headphones #1 mono/stereo parameter, so the program marks it unavailable instead of reusing the MONITOR mono ID.
-- The Headphones #1 trim/mute IDs are community-derived candidates, not an official MOTU API, and have not yet been tested on the user's 828.
+- Mute and MONO toggles require a known state; the program refuses to guess. Headphones #1 mute ID `0404000a` was captured in the user's trace; the app can now track and write it, but the user has not yet tested the app's mute write on the 828.
+- CueMix-Bridge's `PHONES MIXES` section lists `03f801cc` and `03f80224` as 16A-IN HEADPHONES faders, not mute controls. No alternative HP1 mute ID was found in the inspected CueMix 5 mapping.
+- The user confirms Headphones #1 has no mono control; the program marks it unavailable instead of reusing the MONITOR mono ID.
+- Headphones #1 trim IDs remain community-derived candidates, not an official MOTU API, and have not been tested on the user's 828.
 - Official support for network control through CueMix 5 does not guarantee support for the local WebSocket API used by this prototype.
 
 ## Community reference

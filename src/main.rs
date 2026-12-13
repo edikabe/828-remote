@@ -7,7 +7,7 @@ use command::{
     OutputSource,
 };
 use crossterm::event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers};
-use futures_util::{Sink, SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use protocol::{Event as DeviceEvent, decode_event, encode_action};
 use std::{
     env,
@@ -73,6 +73,7 @@ fn trim_to_db(trim: u8) -> i16 {
 #[derive(Clone, Copy)]
 enum Mode {
     Interactive,
+    Trace,
     Command(ControlCommand),
 }
 
@@ -179,9 +180,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 )))
             }
             "interactive" => mode = Some(Mode::Interactive),
+            "trace" => mode = Some(Mode::Trace),
             "--help" | "-h" => {
                 println!(
-                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                    "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode. `trace` passively prints raw WebSocket frames for diagnosis. ←/→ selects output; ↑/↓ adjusts its volume; Shift+↑/↓: ±3 dB; m toggles selected-output mute when its state is known; o toggles MONITOR mono; q/Esc quit.\nDefaults: {DEFAULT_HOST}:{DEFAULT_PORT}/{DEFAULT_SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                 );
                 return Ok(());
             }
@@ -272,13 +274,50 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     match mode {
         Mode::Interactive => run_interactive(socket, state).await?,
+        Mode::Trace => run_trace(socket).await?,
         Mode::Command(command) => run_one_shot(socket, state, command).await?,
     }
     Ok(())
 }
+
+async fn run_trace<S>(mut socket: S) -> Result<(), Box<dyn Error>>
+where
+    S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + Unpin,
+{
+    println!("Capture passive des trames WebSocket reçues; Ctrl+C pour arrêter.");
+    while let Some(message) = socket.next().await {
+        match message? {
+            Message::Binary(data) => println!(
+                "RX BINARY ({} octets): {}",
+                data.len(),
+                format_binary_frame(&data)
+            ),
+            Message::Text(text) => println!("RX TEXT: {text}"),
+            Message::Ping(data) => socket.send(Message::Pong(data)).await?,
+            Message::Close(frame) => {
+                println!("CueMix a fermé la connexion : {frame:?}");
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn format_binary_frame(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn required_initial_volume(mode: Mode) -> Option<OutputSource> {
     match mode {
         Mode::Interactive => Some(OutputSource::Monitor),
+        Mode::Trace => None,
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => Some(source),
         Mode::Command(_) => None,
     }
@@ -286,6 +325,7 @@ fn required_initial_volume(mode: Mode) -> Option<OutputSource> {
 
 fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
     match mode {
+        Mode::Trace => false,
         Mode::Interactive => {
             state.monitor.muted.is_none()
                 || state.monitor.mono.is_none()
@@ -666,7 +706,18 @@ fn draw_tui(
 
 #[cfg(test)]
 mod tests {
+    use crate::command::OutputState;
+
     use super::*;
+
+    #[test]
+    fn raw_binary_frames_are_rendered_as_hex_for_trace_mode() {
+        assert_eq!(
+            format_binary_frame(&[0x04, 0x04, 0, 0x0a, 1]),
+            "04 04 00 0a 01"
+        );
+    }
+
     #[test]
     fn held_arrow_expires_after_keyboard_repeat_stops() {
         let started_at = Instant::now();
@@ -682,6 +733,8 @@ mod tests {
     #[test]
     fn initial_state_waits_only_for_the_mode_required_output_data() {
         let empty = ControlState::default();
+        assert_eq!(required_initial_volume(Mode::Trace), None);
+        assert!(!needs_additional_initial_state(Mode::Trace, &empty));
         assert_eq!(
             required_initial_volume(Mode::Interactive),
             Some(OutputSource::Monitor)
@@ -713,6 +766,31 @@ mod tests {
             &empty
         ));
         assert!(needs_additional_initial_state(Mode::Interactive, &empty));
+        let known_without_headphones_mute = ControlState {
+            monitor: OutputState {
+                muted: Some(false),
+                mono: Some(false),
+                ..OutputState::default()
+            },
+            headphones1: OutputState {
+                trim: Some(40),
+                ..OutputState::default()
+            },
+        };
+        let mut fully_known = known_without_headphones_mute;
+        fully_known.headphones1.muted = Some(false);
+        assert!(needs_additional_initial_state(
+            Mode::Interactive,
+            &known_without_headphones_mute
+        ));
+        assert!(!needs_additional_initial_state(
+            Mode::Interactive,
+            &fully_known
+        ));
+        assert!(needs_additional_initial_state(
+            Mode::Command(ControlCommand::ToggleMute(OutputSource::Headphones1)),
+            &empty
+        ));
     }
 
     #[test]
@@ -721,12 +799,11 @@ mod tests {
         apply_event(&mut state, DeviceEvent::MonitorTrim(57));
         apply_event(&mut state, DeviceEvent::MonitorMute(1));
         apply_event(&mut state, DeviceEvent::Headphones1Trim(31));
-        apply_event(&mut state, DeviceEvent::Headphones1Mute(0));
-
+        apply_event(&mut state, DeviceEvent::Headphones1Mute(1));
         assert_eq!(state.monitor.trim, Some(57));
         assert_eq!(state.monitor.muted, Some(true));
         assert_eq!(state.headphones1.trim, Some(31));
-        assert_eq!(state.headphones1.muted, Some(false));
+        assert_eq!(state.headphones1.muted, Some(true));
     }
 
     #[test]

@@ -17,7 +17,7 @@ Muchas gracias al proyecto comunitario [CueMix-Bridge](https://github.com/RadekP
 
 ## Primer paso: prototipo local en Rust
 
-El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo se llama `remote-828` porque Rust no permite que los nombres de paquete comiencen con un número. Sin comando, abre un carrusel Ratatui compacto y centrado para MONITOR y HEADPHONES #1, con una pantalla LCD y un indicador de dB con arco cian inspirado en el dial de salida del panel frontal de la 828. El arco representa el ajuste de volumen, no un medidor de audio en tiempo real; el estado Mute/Mono corresponde a la salida seleccionada. ←/→ selecciona la salida; ↑/↓ ajusta su volumen, `m` alterna su mute y `o` alterna MONITOR entre mono y estéreo. El mono de HEADPHONES #1 no está disponible porque no se ha identificado un ID. Al mantener ↑/↓, la repetición del terminal ajusta cada 250 ms y acelera a pasos de 2/3/5 dB tras 1/3/5 segundos; Mayús+↑/↓ ajusta 3 dB. Pulsa `q` o Esc para salir.
+El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo se llama `remote-828` porque Rust no permite que los nombres de paquete comiencen con un número. Sin comando, abre un carrusel Ratatui compacto y centrado para MONITOR y HEADPHONES #1, con una pantalla LCD y un indicador de dB con arco cian inspirado en el dial de salida del panel frontal de la 828. El arco representa el ajuste de volumen, no un medidor de audio en tiempo real; el estado depende de la salida seleccionada. ←/→ selecciona la salida; ↑/↓ ajusta su volumen, `m` alterna el mute de la salida seleccionada cuando se conoce su estado, y `o` alterna MONITOR entre mono y estéreo. Al mantener ↑/↓, la repetición del terminal ajusta cada 250 ms y acelera a pasos de 2/3/5 dB tras 1/3/5 segundos; Mayús+↑/↓ ajusta 3 dB. Pulsa `q` o Esc para salir.
 
 El usuario confirmó empíricamente en su 828 la correspondencia `dB = -trim`. Es una observación, no una especificación oficial del protocolo MOTU.
 
@@ -26,9 +26,23 @@ mise install
 mise run build
 mise run control --
 mise run control -- interactive
+mise run control -- trace
 ```
 
-La tecla `m` alterna el mute de la salida seleccionada solo si CueMix ha enviado su estado; MONITOR y HEADPHONES #1 mantienen estados separados. Los ID de trim Headphones #1 `1388000f`/`1388000b` y mute `0404000a` proceden del mapping comunitario CueMix-Bridge y aún deben probarse en esta 828. No se encontró un ID mono para Headphones #1, así que `o` no envía ningún comando en ese panel. El usuario confirmó el ID MONITOR MONO `139a0000`, pero su efecto/polaridad física y el ID de mute MONITOR `139b0000` aún no están verificados. Los comandos puntuales `mute`/`unmute` y `toggle-mono` siguen dirigiéndose a MONITOR; también están disponibles `up` y `down`.
+## Traza del protocolo en directo
+
+Ejecuta `mise run control -- trace` para conectarte como cliente WebSocket pasivo. La traza no escribe parámetros CueMix ni se interpone entre CueMix y su servicio; imprime en hexadecimal los frames binarios recibidos. La salida en bruto también incluye frames grandes de visualización/estado que no están directamente relacionados. Esto resulta útil para explorar el protocolo no documentado, aunque puede generar bastante ruido.
+
+En esta 828, dos clics en el mute de Headphones #1 produjeron estos eventos de estado de cinco bytes:
+
+```text
+04 04 00 0a 01
+04 04 00 0a 00
+```
+
+Esto confirma el ID de mute HP1 `0404000a` y los valores de estado observados en esta unidad. El programa ahora sigue ese estado y puede enviar escrituras con ese ID, pero aún falta probar en el hardware el efecto de las escrituras desde 828-remote. Una vista filtrada podría ocultar los frames grandes y mantener visibles los ID de parámetros desconocidos; la traza en bruto debería seguir disponible.
+
+Los ID de trim Headphones #1 `1388000f`/`1388000b` siguen siendo candidatos comunitarios sin verificar, y el usuario confirma que esta salida no tiene control mono. El usuario confirmó el ID MONITOR MONO `139a0000`, pero su efecto/polaridad física y el ID de mute MONITOR `139b0000` aún no están verificados. Los comandos puntuales `mute`/`unmute` y `toggle-mono` siguen dirigiéndose a MONITOR; también están disponibles `up` y `down`.
 
 El número de serie de ejemplo (`828E0000XX`) es ficticio; reemplázalo por el tuyo con `--serial` o `MOTU_SERIAL`. De forma predeterminada, la aplicación usa `127.0.0.1:1281`:
 

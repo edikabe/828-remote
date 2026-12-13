@@ -90,7 +90,7 @@ pub fn draw(
     } else {
         draw_narrow_body(frame, body, source, state);
     }
-    draw_footer(frame, footer, notice);
+    draw_footer(frame, footer, source, notice);
 }
 
 fn draw_header(frame: &mut Frame<'_>, area: Rect, source: OutputSource, db: Option<i16>) {
@@ -129,7 +129,7 @@ fn draw_wide_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, state
         frame,
         mute,
         SwitchKind::Mute,
-        switch_value(state.muted, false),
+        switch_value(state.muted, !source.has_mute_mapping()),
     );
     draw_front_display(frame, center, source, state.trim);
     draw_switch(
@@ -160,7 +160,7 @@ fn draw_narrow_body(frame: &mut Frame<'_>, area: Rect, source: OutputSource, sta
         frame,
         mute,
         SwitchKind::Mute,
-        switch_value(state.muted, false),
+        switch_value(state.muted, !source.has_mute_mapping()),
     );
     draw_switch(
         frame,
@@ -335,9 +335,7 @@ fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: Switc
         (SwitchKind::Mono, SwitchValue::Unavailable) => {
             ("MONO", "N/A", "NON DISPONIBLE", MUTED_TEXT)
         }
-        (SwitchKind::Mute, SwitchValue::Unavailable) => {
-            ("MUTE", "N/A", "NON DISPONIBLE", MUTED_TEXT)
-        }
+        (SwitchKind::Mute, SwitchValue::Unavailable) => ("MUTE", "N/A", "ID À TROUVER", AMBER),
     };
 
     let block = panel_block(title);
@@ -379,28 +377,40 @@ fn draw_switch(frame: &mut Frame<'_>, area: Rect, kind: SwitchKind, state: Switc
     );
 }
 
-fn command_legend(width: u16) -> Vec<Line<'static>> {
+fn command_legend(width: u16, source: OutputSource) -> Vec<Line<'static>> {
+    let mute = if source.has_mute_mapping() {
+        "m mute"
+    } else {
+        "m N/A"
+    };
+    let mono = if source.supports_mono() {
+        "o mono"
+    } else {
+        "o N/A"
+    };
     match width {
-        86.. => vec![Line::from(
-            "←/→ panneau   ↑/↓ volume   Maj+↑/↓ ±3 dB   m mute   o mono   q quitter",
-        )],
-        56.. => vec![Line::from(
-            "←/→ choix  ↑/↓ vol  Maj±3dB  m mute  o mono  q sortir",
-        )],
-        43.. => vec![Line::from("←→ écran ↑↓ vol Maj±3 m mute o mono q fin")],
+        86.. => vec![Line::from(format!(
+            "←/→ panneau   ↑/↓ volume   Maj+↑/↓ ±3 dB   {mute}   {mono}   q quitter"
+        ))],
+        56.. => vec![Line::from(format!(
+            "←/→ choix  ↑/↓ vol  Maj±3dB  {mute}  {mono}  q sortir"
+        ))],
+        43.. => vec![Line::from(format!(
+            "←→ écran ↑↓ vol Maj±3 {mute} {mono} q fin"
+        ))],
         _ => vec![
             Line::from("←/→ panneau"),
             Line::from("↑/↓ volume  Maj ±3 dB"),
-            Line::from("m mute  o mono  q quitter"),
+            Line::from(format!("{mute}  {mono}  q quitter")),
         ],
     }
 }
 
-fn draw_footer(frame: &mut Frame<'_>, area: Rect, notice: Option<&str>) {
+fn draw_footer(frame: &mut Frame<'_>, area: Rect, source: OutputSource, notice: Option<&str>) {
     let color = if notice.is_some() { AMBER } else { MUTED_TEXT };
     let paragraph = match notice {
         Some(text) => Paragraph::new(text),
-        None => Paragraph::new(command_legend(area.width)),
+        None => Paragraph::new(command_legend(area.width, source)),
     };
     frame.render_widget(
         paragraph
@@ -419,7 +429,11 @@ fn draw_too_small(
     db: Option<i16>,
     notice: Option<&str>,
 ) {
-    let mute = switch_label(state.muted);
+    let mute = if source.has_mute_mapping() {
+        switch_label(state.muted)
+    } else {
+        "N/A"
+    };
     let mono = if source.supports_mono() {
         switch_label(state.mono)
     } else {
@@ -432,7 +446,19 @@ fn draw_too_small(
             Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
         )),
         None => Line::from(Span::styled(
-            "←/→ panel  ↑/↓ volume  m mute  o mono  q quitter",
+            format!(
+                "←→ pan ↑↓ vol {} {} q",
+                if source.has_mute_mapping() {
+                    "m mute"
+                } else {
+                    "m N/A"
+                },
+                if source.supports_mono() {
+                    "o mono"
+                } else {
+                    "o N/A"
+                },
+            ),
             Style::default().fg(MUTED_TEXT),
         )),
     };
@@ -522,19 +548,21 @@ mod tests {
 
     #[test]
     fn command_legend_fits_the_footer_at_responsive_widths() {
-        for width in [34, 43, 56, 65, 86, 100] {
-            let lines = command_legend(width);
-            assert!(!lines.is_empty());
-            for line in lines {
-                let line_width = line
-                    .spans
-                    .iter()
-                    .map(|span| span.content.chars().count())
-                    .sum::<usize>();
-                assert!(line_width <= usize::from(width - 2));
+        for source in [OutputSource::Monitor, OutputSource::Headphones1] {
+            for width in [34, 43, 56, 65, 86, 100] {
+                let lines = command_legend(width, source);
+                assert!(!lines.is_empty());
+                for line in lines {
+                    let line_width = line
+                        .spans
+                        .iter()
+                        .map(|span| span.content.chars().count())
+                        .sum::<usize>();
+                    assert!(line_width <= usize::from(width - 2));
+                }
             }
         }
-        assert_eq!(command_legend(34).len(), 3);
+        assert_eq!(command_legend(34, OutputSource::Monitor).len(), 3);
     }
 
     #[test]
@@ -550,6 +578,10 @@ mod tests {
         ] {
             assert!(text.contains(control), "missing legend item: {control}");
         }
+        let headphones_text =
+            rendered_text(65, 24, OutputSource::Headphones1, OutputState::default());
+        assert!(headphones_text.contains("m mute"));
+        assert!(headphones_text.contains("o N/A"));
     }
 
     #[test]
@@ -658,6 +690,7 @@ mod tests {
         assert!(text.contains("-32 dB"));
         assert!(text.contains("MUTE"));
         assert!(text.contains("OFF"));
+        assert!(text.contains("N/A"));
         assert!(text.contains("MONO"));
         assert!(text.contains("N/A"));
         assert!(!text.contains("MONO ?"));

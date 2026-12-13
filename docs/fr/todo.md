@@ -5,16 +5,19 @@
 - [x] Documenter le protocole de communication local avec CueMix 5 : [notes de protocole](cuemix-protocol.md).
 - [x] Configurer l’hôte, le port et le numéro de série avec les options CLI ou des variables d’environnement.
 - [x] Ajouter un mode interactif au clavier avec affichage du niveau MONITOR et pas large de 3 dB via Maj+flèche.
-- [x] Remplacer l’affichage sur une ligne par un carrousel Ratatui compact et centré pour MONITOR et HEADPHONES #1, avec un écran LCD inspiré de la 828 et un cadran dB à arc cyan représentant le réglage de volume (pas un vumètre), ainsi que des états MUTE/MONO propres à chaque sortie.
+- [x] Remplacer l’affichage sur une ligne par un carrousel Ratatui compact et centré pour MONITOR et HEADPHONES #1, avec un écran LCD inspiré de la 828 et un cadran dB à arc cyan représentant le réglage de volume (pas un vumètre), le suivi du MUTE pour chaque sortie (ID HP1 `0404000a` confirmé par trace) et le MONO de MONITOR ; la bascule mute HP1 exige un état connu et cette sortie n’a pas de contrôle MONO.
 - [x] Vérifier empiriquement dans CueMix la conversion MONITOR utilisée par le programme : trim 0–100 affiché comme 0 à −100 dB (correspondance rapportée par l’utilisateur, non officielle).
 - [x] Ajouter les commandes `mute` / `unmute` et la bascule interactive `m` pour le mute MONITOR.
 - [ ] Vérifier sur la 828 la polarité, l’état initial et l’effet réel de l’identifiant mute `139b0000`.
 - [ ] Vérifier les trims Headphones #1 `1388000f` / `1388000b`, la nécessité des deux écritures et la conversion `dB = -trim` sur la carte.
-- [ ] Vérifier sur la 828 l’identifiant mute Headphones #1 `0404000a`, sa polarité, son état initial et son effet matériel.
+- [x] Confirmer l’identifiant mute Headphones #1 `0404000a` grâce à la trace ; deux bascules du mute CueMix ont émis les valeurs d’état `01` puis `00`.
+- [ ] Tester sur la 828 les écritures mute `m` du programme et confirmer leur effet audible ainsi que leur polarité ON/OFF.
 - [x] Ajouter la bascule MONITOR mono/stéréo (`toggle-mono` / touche `o`), en exigeant un état initial connu.
 - [x] Confirmer l’identifiant MONITOR MONO `139a0000` (confirmation utilisateur).
 - [ ] Vérifier sur la 828 la polarité, l’effet matériel et l’état initial de MONITOR MONO `139a0000` (l’identifiant lui-même est confirmé).
-- [ ] Identifier et valider un paramètre mono/stéréo Headphones #1 ; l’interface affiche actuellement `N/A` et n’envoie aucune commande.
+- [x] Confirmer avec l’utilisateur que Headphones #1 ne possède pas de contrôle MONO ; l’interface affiche `N/A` et n’envoie aucune commande.
+- [x] Ajouter la commande passive `trace` pour afficher en hexadécimal les trames WebSocket binaires reçues.
+- [x] Utiliser `trace` pendant deux bascules du mute Headphones #1 ; l’événement a été diffusé au client passif, le proxy n’a donc pas été nécessaire pour identifier l’ID.
 
 - [x] Identifier le chemin de contrôle réseau officiel : CueMix 5 via le réseau local, avec la 828 connectée en Ethernet (voir [les notes réseau](network-protocol.md)).
 - [ ] Lire le guide utilisateur et valider sur la 828 les prérequis précis : découverte réseau, adressage et sécurité/mot de passe.

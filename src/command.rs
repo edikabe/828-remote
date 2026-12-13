@@ -30,6 +30,10 @@ impl OutputSource {
     pub const fn supports_mono(self) -> bool {
         matches!(self, Self::Monitor)
     }
+
+    pub const fn has_mute_mapping(self) -> bool {
+        matches!(self, Self::Monitor | Self::Headphones1)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,6 +234,26 @@ mod tests {
             Err(CommandError::UnknownMuteState(OutputSource::Monitor))
         );
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn headphones_mute_toggle_changes_only_headphones_state() {
+        let mut state = ControlState {
+            headphones1: OutputState {
+                muted: Some(false),
+                ..OutputState::default()
+            },
+            ..ControlState::default()
+        };
+        assert_eq!(
+            ControlCommand::ToggleMute(OutputSource::Headphones1).apply(&mut state),
+            Ok(Some(ControlAction::SetMute {
+                source: OutputSource::Headphones1,
+                muted: true,
+            }))
+        );
+        assert_eq!(state.headphones1.muted, Some(true));
+        assert_eq!(state.monitor.muted, None);
     }
 
     #[test]
