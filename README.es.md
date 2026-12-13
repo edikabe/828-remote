@@ -17,9 +17,9 @@ Muchas gracias al proyecto comunitario [CueMix-Bridge](https://github.com/RadekP
 
 ## Primer paso: prototipo local en Rust
 
-El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo se llama `remote-828` porque Rust no permite que los nombres de paquete comiencen con un número. Sin comando, abre un carrusel Ratatui compacto y centrado para MONITOR y HEADPHONES #1, con una pantalla LCD y un indicador de dB con arco cian inspirado en el dial de salida del panel frontal de la 828. El arco representa el ajuste de volumen, no un medidor de audio en tiempo real; el estado depende de la salida seleccionada. ←/→ selecciona la salida; ↑/↓ ajusta su volumen, `m` alterna el mute de la salida seleccionada cuando se conoce su estado, y `o` alterna MONITOR entre mono y estéreo. Al mantener ↑/↓, la repetición del terminal ajusta cada 250 ms y acelera a pasos de 2/3/5 dB tras 1/3/5 segundos; Mayús+↑/↓ ajusta 3 dB. Pulsa `q` o Esc para salir.
+El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo se llama `remote-828` porque Rust no permite que los nombres de paquete comiencen con un número. Sin comando, abre un carrusel Ratatui compacto y centrado para MONITOR, HEADPHONES #1 y HEADPHONES #2, con una pantalla LCD y un indicador de dB con arco cian inspirado en el dial de salida del panel frontal de la 828. El arco representa el ajuste de volumen, no un medidor de audio en tiempo real; el estado depende de la salida seleccionada. ←/→ selecciona la salida; ↑/↓ ajusta su volumen, `m` alterna el mute de la salida seleccionada cuando se conoce su estado, y `o` alterna MONITOR entre mono y estéreo. Al mantener ↑/↓, la repetición del terminal ajusta cada 250 ms y acelera a pasos de 2/3/5 dB tras 1/3/5 segundos; Mayús+↑/↓ ajusta 3 dB. Pulsa `q` o Esc para salir. Si CueMix aún no ha comunicado el estado inicial de una salida, la interfaz muestra `— dB` o `?`; los ajustes de volumen y las alternancias de mute esperan un estado conocido, mientras que `mute`/`unmute` son comandos forzados explícitos.
 
-El usuario confirmó empíricamente en su 828 la correspondencia `dB = -trim`. Es una observación, no una especificación oficial del protocolo MOTU.
+El usuario confirmó empíricamente la correspondencia `dB = -trim` para MONITOR. Las lecturas de auriculares la usan provisionalmente y anteponen `~` a los valores en dB: los ID de trim HP1 `1388000f`/`1388000b` y HP2 `1388000d`/`13880009` son candidatos de la comunidad; faltan por verificar en el hardware los ID, la escritura de ambos parámetros y la correspondencia de dB.
 
 ```sh
 mise install
@@ -41,13 +41,21 @@ En esta 828, dos clics en el mute de Headphones #1 produjeron estos eventos de e
 04 04 00 0a 00
 ```
 
-Esto confirma el ID de mute HP1 `0404000a` y los valores de estado observados en esta unidad. El programa ahora sigue ese estado y puede enviar escrituras con ese ID, pero aún falta probar en el hardware el efecto de las escrituras desde 828-remote. Por ejemplo, la vista filtrada identifica `0404000a` como `HEADPHONES #1 MUTE` e imprime su valor en bruto, pero también conserva los eventos de cinco bytes no reconocidos para descubrir nuevos ID:
+El usuario también capturó estos eventos al alternar el mute de Headphones #2:
+
+```text
+04 04 00 0c 01
+04 04 00 0c 00
+```
+
+Esto confirma el ID de mute HP1 `0404000a` y los valores de estado observados en esta unidad. El programa sigue ese estado y puede enviar escrituras, aunque aún falta probar su efecto en el hardware. El usuario también capturó el ID de mute HP2 `0404000c` con valores `01` y después `00`, coincidiendo con el mapping `HP2 MUTE` de CueMix-Bridge; la aplicación también sigue ese estado. Por ejemplo, la vista filtrada identifica `0404000a` como `HEADPHONES #1 MUTE` e imprime su valor en bruto, pero también conserva los eventos de cinco bytes no reconocidos para descubrir nuevos ID:
 
 ```text
 RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01
+RX EVENT HEADPHONES #2 MUTE [0404000c] = 0x01
 ```
 
-Los ID de trim Headphones #1 `1388000f`/`1388000b` siguen siendo candidatos comunitarios sin verificar, y el usuario confirma que esta salida no tiene control mono. El usuario confirmó el ID MONITOR MONO `139a0000`, pero su efecto/polaridad física y el ID de mute MONITOR `139b0000` aún no están verificados. Los comandos puntuales `mute`/`unmute` y `toggle-mono` siguen dirigiéndose a MONITOR; también están disponibles `up` y `down`.
+Los ID de trim Headphones #1 `1388000f`/`1388000b` y Headphones #2 `1388000d`/`13880009` siguen siendo candidatos comunitarios sin verificar; la aplicación envía ambos ID candidatos para la salida seleccionada. El usuario confirma que HP1 no tiene control mono; por ahora no se conoce ningún mapping mono HP2. Aún falta probar en el hardware el efecto de las escrituras de mute HP2 desde la aplicación. El usuario confirmó el ID MONITOR MONO `139a0000`, pero su efecto/polaridad física y el ID de mute MONITOR `139b0000` aún no están verificados. Los comandos puntuales `mute`/`unmute` y `toggle-mono` siguen dirigiéndose a MONITOR; también están disponibles `up` y `down`.
 
 El número de serie de ejemplo (`828E0000XX`) es ficticio; reemplázalo por el tuyo con `--serial` o `MOTU_SERIAL`. De forma predeterminada, la aplicación usa `127.0.0.1:1281`:
 

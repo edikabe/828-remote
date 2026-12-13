@@ -31,6 +31,9 @@ Los eventos de parámetros reconocidos por el programa tienen cinco bytes: el ID
 | Mute MONITOR | `139b0000` | Valor binario observado en el evento; solo se permite alternar cuando se conoce el estado | El ID, la polaridad y el efecto físico aún deben verificarse |
 | Trim Headphones #1 | `1388000f`, `1388000b` | Ambos ID se escriben con el mismo trim 0–100, siguiendo los dos mappings `PHONES 1` de CueMix-Bridge | Candidatos derivados del bridge; la relación entre los ID y el comportamiento físico no están verificados en la 828 del usuario |
 | Mute Headphones #1 | `0404000a` | Estado binario 0/1; escribe este ID seguido de `00 01` y 0/1 solo cuando se conoce el estado; CueMix-Bridge lo llama `HP1 MUTE` (`type: 1`) | La traza del usuario capturó `01` y luego `00` durante dos cambios de mute en CueMix; falta probar el efecto de las escrituras desde el programa |
+| Trim Headphones #2 | `1388000d`, `13880009` | La aplicación escribe ambos ID candidatos con el mismo trim 0–100, siguiendo los dos mappings `PHONES 2` de CueMix-Bridge | Candidatos comunitarios; falta verificar en la 828 qué ID emiten eventos y si hacen falta ambas escrituras |
+| Mute Headphones #2 | `0404000c` | Estado binario 0/1; escribe este ID seguido de `00 01` y 0/1 solo cuando se conoce el estado | La traza del usuario capturó `01` y después `00` al alternar el mute HP2; falta probar las escrituras desde la aplicación |
+| Mono/estéreo Headphones #2 | — | No se encontró un mapping en la configuración CueMix 5 de CueMix-Bridge examinada; la interfaz muestra `N/A` y no envía comandos | No se ha confirmado que el control no exista en el hardware |
 | Faders `PHONES MIXES` | `03f801cc`, `03f80224` | CueMix-Bridge los etiqueta `16A-IN HEADPHONES`; son parámetros fader de alta resolución de 8 bytes, no botones mute | Estas entradas no identifican un ID de mute alternativo |
 | Mono/estéreo Headphones #1 | — | El usuario confirma que esta salida no tiene control mono; la interfaz muestra `N/A` y no envía comandos | Confirmado por el usuario; CueMix-Bridge tampoco incluye un mapping mono HP1 |
 
@@ -38,7 +41,7 @@ Los eventos de parámetros reconocidos por el programa tienen cinco bytes: el ID
 
 Ejecuta `mise run control -- trace` con CueMix 5 abierto para imprimir pasivamente todos los frames binarios recibidos en hexadecimal; no escribe parámetros CueMix. Para una vista filtrada, usa `mise run control -- trace --events`: muestra cada frame de cinco bytes como candidato a evento de parámetro (`ID de 4 bytes + valor de 1 byte`), etiqueta los ID conocidos y conserva los ID desconocidos. Se ocultan los frames de otras longitudes; es una heurística basada en el tráfico observado, no una especificación oficial de MOTU. Usa `trace --raw` (o `trace` sin opciones) para inspeccionar todos los frames. Por ejemplo, dos clics en el mute de Headphones #1 emitieron `04 04 00 0a 01` y `04 04 00 0a 00` en la 828 del usuario. Trace no es un proxy transparente y no puede ver tráfico que CueMix no difunda a clientes conectados; si falta un evento buscado, puede hacer falta un proxy o una captura en la ruta real entre CueMix y el servicio.
 
-El programa muestra `dB = -trim`. El usuario verificó empíricamente esta relación para MONITOR en CueMix 5; no es una conversión oficial publicada por MOTU. CueMix-Bridge etiqueta ambos ID de trim de auriculares como `PHONES 1`, pero no documenta su relación ni confirma que la conversión de dB de MONITOR se aplique a Headphones #1; la lectura de auriculares es provisional.
+El programa muestra `dB = -trim`. El usuario verificó empíricamente esta relación para MONITOR en CueMix 5; no es una conversión oficial publicada por MOTU. CueMix-Bridge asigna dos ID de trim a cada uno de `PHONES 1` y `PHONES 2`, pero no documenta la relación entre ellos ni confirma que la conversión dB de MONITOR se aplique a las salidas de auriculares; sus lecturas son provisionales y la interfaz las marca con `~` al inicio.
 
 Los IDs, codificadores y decodificadores están centralizados en `src/protocol.rs`. Las intenciones de control se definen por separado en `src/command.rs`, sin IDs ni bytes CueMix.
 
@@ -49,8 +52,9 @@ Los IDs, codificadores y decodificadores están centralizados en `src/protocol.r
 - Aquí no se especifican el descubrimiento, la autenticación, los permisos, la negociación de versiones ni una consulta general del estado inicial.
 - Los cambios de Mute y MONO requieren un estado conocido; el programa no lo adivina. La traza del usuario capturó el ID de mute Headphones #1 `0404000a`; el programa ahora puede seguir su estado y escribir ese ID, pero aún falta probar la escritura desde la aplicación en la 828.
 - La sección `PHONES MIXES` de CueMix-Bridge lista `03f801cc` y `03f80224` como faders `16A-IN HEADPHONES`, no como controles mute. No se encontró otro ID de mute HP1 en el mapping CueMix 5 inspeccionado.
-- El usuario confirma que Headphones #1 no tiene control mono; el programa lo marca como no disponible en vez de reutilizar el ID mono de MONITOR.
-- Los ID de trim Headphones #1 siguen siendo candidatos comunitarios, no una API oficial de MOTU, y no se han probado en la 828 del usuario.
+- El usuario confirma que Headphones #1 no tiene control mono; el programa lo marca como no disponible en vez de reutilizar el ID mono de MONITOR. No se encontró un mapping mono HP2 en CueMix-Bridge; esto no demuestra que dicho control no exista en el dispositivo.
+- Los ID trim HP1 `1388000f`/`1388000b` y HP2 `1388000d`/`13880009` siguen siendo candidatos comunitarios, no una API oficial de MOTU. Los trims de auriculares, la escritura de ambos ID y la conversión dB aún no se han probado en la 828.
+- Los ID mute HP1 `0404000a` y HP2 `0404000c` se capturaron en la traza; las escrituras mute desde la aplicación aún no se han probado en el hardware.
 - El soporte oficial del control de red mediante CueMix 5 no garantiza el soporte de la API WebSocket local que utiliza este prototipo.
 
 ## Referencia comunitaria

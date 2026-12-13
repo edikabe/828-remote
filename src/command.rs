@@ -10,6 +10,7 @@ pub enum Direction {
 pub enum OutputSource {
     Monitor,
     Headphones1,
+    Headphones2,
 }
 
 impl OutputSource {
@@ -17,13 +18,23 @@ impl OutputSource {
         match self {
             Self::Monitor => "MONITOR",
             Self::Headphones1 => "HEADPHONES #1",
+            Self::Headphones2 => "HEADPHONES #2",
         }
     }
 
     pub const fn next(self) -> Self {
         match self {
             Self::Monitor => Self::Headphones1,
+            Self::Headphones1 => Self::Headphones2,
+            Self::Headphones2 => Self::Monitor,
+        }
+    }
+
+    pub const fn previous(self) -> Self {
+        match self {
+            Self::Monitor => Self::Headphones2,
             Self::Headphones1 => Self::Monitor,
+            Self::Headphones2 => Self::Headphones1,
         }
     }
 
@@ -32,7 +43,7 @@ impl OutputSource {
     }
 
     pub const fn has_mute_mapping(self) -> bool {
-        matches!(self, Self::Monitor | Self::Headphones1)
+        matches!(self, Self::Monitor | Self::Headphones1 | Self::Headphones2)
     }
 }
 
@@ -47,6 +58,7 @@ pub struct OutputState {
 pub struct ControlState {
     pub monitor: OutputState,
     pub headphones1: OutputState,
+    pub headphones2: OutputState,
 }
 
 impl ControlState {
@@ -54,6 +66,7 @@ impl ControlState {
         match source {
             OutputSource::Monitor => &self.monitor,
             OutputSource::Headphones1 => &self.headphones1,
+            OutputSource::Headphones2 => &self.headphones2,
         }
     }
 
@@ -61,6 +74,7 @@ impl ControlState {
         match source {
             OutputSource::Monitor => &mut self.monitor,
             OutputSource::Headphones1 => &mut self.headphones1,
+            OutputSource::Headphones2 => &mut self.headphones2,
         }
     }
 }
@@ -180,6 +194,10 @@ mod tests {
                 trim: Some(45),
                 ..OutputState::default()
             },
+            headphones2: OutputState {
+                trim: Some(20),
+                ..OutputState::default()
+            },
         };
 
         assert_eq!(
@@ -205,6 +223,19 @@ mod tests {
         );
         assert_eq!(state.monitor.trim, Some(0));
         assert_eq!(state.headphones1.trim, Some(50));
+        assert_eq!(
+            ControlCommand::AdjustVolume {
+                source: OutputSource::Headphones2,
+                direction: Direction::Louder,
+                step: 2,
+            }
+            .apply(&mut state),
+            Ok(Some(ControlAction::SetVolume {
+                source: OutputSource::Headphones2,
+                trim: 18,
+            }))
+        );
+        assert_eq!(state.headphones2.trim, Some(18));
     }
 
     #[test]
@@ -226,8 +257,16 @@ mod tests {
             Err(CommandError::UnknownMuteState(OutputSource::Headphones1))
         );
         assert_eq!(
+            ControlCommand::ToggleMute(OutputSource::Headphones2).apply(&mut state),
+            Err(CommandError::UnknownMuteState(OutputSource::Headphones2))
+        );
+        assert_eq!(
             ControlCommand::ToggleMono(OutputSource::Headphones1).apply(&mut state),
             Err(CommandError::UnsupportedMono(OutputSource::Headphones1))
+        );
+        assert_eq!(
+            ControlCommand::ToggleMono(OutputSource::Headphones2).apply(&mut state),
+            Err(CommandError::UnsupportedMono(OutputSource::Headphones2))
         );
         assert_eq!(
             ControlCommand::ToggleMute(OutputSource::Monitor).apply(&mut state),
@@ -267,6 +306,7 @@ mod tests {
                 mono: None,
                 ..OutputState::default()
             },
+            ..ControlState::default()
         };
         assert_eq!(
             ControlCommand::ToggleMono(OutputSource::Monitor).apply(&mut state),

@@ -93,8 +93,22 @@ pub fn draw(
     draw_footer(frame, footer, source, notice);
 }
 
+fn format_db_label(source: OutputSource, db: Option<i16>) -> String {
+    db.map_or_else(
+        || "— dB".to_owned(),
+        |value| {
+            let approximation = if matches!(source, OutputSource::Monitor) {
+                ""
+            } else {
+                "~"
+            };
+            format!("{approximation}{value} dB")
+        },
+    )
+}
+
 fn draw_header(frame: &mut Frame<'_>, area: Rect, source: OutputSource, db: Option<i16>) {
-    let db_label = db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"));
+    let db_label = format_db_label(source, db);
     let title = Line::from(vec![
         Span::styled("←  ", Style::default().fg(CYAN)),
         Span::styled(
@@ -196,7 +210,7 @@ fn draw_front_display(frame: &mut Frame<'_>, area: Rect, source: OutputSource, t
         .areas(inner);
     let tab_areas = draw_display_tabs(frame, tabs, source);
     let selected_tab = match source {
-        OutputSource::Headphones1 => 0,
+        OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
         OutputSource::Monitor => 3,
     };
     let gauge = if inner.width >= 48 {
@@ -244,7 +258,7 @@ fn draw_front_display(frame: &mut Frame<'_>, area: Rect, source: OutputSource, t
     );
 
     let db = trim.map(|value| -(i16::from(value)));
-    let db_label = db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"));
+    let db_label = format_db_label(source, db);
     let value_width = u16::try_from(db_label.chars().count() + 2)
         .unwrap_or(gauge.width)
         .min(gauge.width);
@@ -284,7 +298,7 @@ fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
 fn draw_display_tabs(frame: &mut Frame<'_>, area: Rect, source: OutputSource) -> [Rect; 4] {
     let selected = match source {
         OutputSource::Monitor => 3,
-        OutputSource::Headphones1 => 0,
+        OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
     };
     let tabs: [Rect; 4] = Layout::default()
         .direction(LayoutDirection::Horizontal)
@@ -321,6 +335,7 @@ fn display_channel_label(source: OutputSource) -> &'static str {
     match source {
         OutputSource::Monitor => "1-2",
         OutputSource::Headphones1 => "1",
+        OutputSource::Headphones2 => "2",
     }
 }
 
@@ -439,7 +454,7 @@ fn draw_too_small(
     } else {
         "N/A"
     };
-    let db_label = db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"));
+    let db_label = format_db_label(source, db);
     let help_or_notice = match notice {
         Some(message) => Line::from(Span::styled(
             message,
@@ -548,7 +563,11 @@ mod tests {
 
     #[test]
     fn command_legend_fits_the_footer_at_responsive_widths() {
-        for source in [OutputSource::Monitor, OutputSource::Headphones1] {
+        for source in [
+            OutputSource::Monitor,
+            OutputSource::Headphones1,
+            OutputSource::Headphones2,
+        ] {
             for width in [34, 43, 56, 65, 86, 100] {
                 let lines = command_legend(width, source);
                 assert!(!lines.is_empty());
@@ -582,6 +601,10 @@ mod tests {
             rendered_text(65, 24, OutputSource::Headphones1, OutputState::default());
         assert!(headphones_text.contains("m mute"));
         assert!(headphones_text.contains("o N/A"));
+        let headphones2_text =
+            rendered_text(65, 24, OutputSource::Headphones2, OutputState::default());
+        assert!(headphones2_text.contains("m mute"));
+        assert!(headphones2_text.contains("o N/A"));
     }
 
     #[test]
@@ -687,12 +710,30 @@ mod tests {
         };
         let text = rendered_text(56, 20, OutputSource::Headphones1, state);
         assert!(text.contains("HEADPHONES #1"));
-        assert!(text.contains("-32 dB"));
+        assert!(text.contains("~-32 dB"));
         assert!(text.contains("MUTE"));
         assert!(text.contains("OFF"));
         assert!(text.contains("N/A"));
         assert!(text.contains("MONO"));
         assert!(text.contains("N/A"));
+        assert!(!text.contains("MONO ?"));
+    }
+
+    #[test]
+    fn headphones_two_panel_scopes_state_and_marks_mono_unavailable() {
+        let state = OutputState {
+            trim: Some(28),
+            muted: Some(true),
+            mono: None,
+        };
+        let text = rendered_text(56, 20, OutputSource::Headphones2, state);
+        assert!(text.contains("HEADPHONES #2"));
+        assert!(text.contains("~-28 dB"));
+        assert!(text.contains("MUTE"));
+        assert!(text.contains("ON"));
+        assert!(text.contains("N/A"));
+        assert!(text.contains("MONO"));
+        assert!(text.contains("2"));
         assert!(!text.contains("MONO ?"));
     }
 
@@ -704,6 +745,17 @@ mod tests {
         assert!(text.contains("1"));
         assert!(text.contains("MUTE"));
         assert!(text.contains("?"));
+    }
+
+    #[test]
+    fn unknown_headphones_two_state_is_shown_without_guessing() {
+        let text = rendered_text(56, 20, OutputSource::Headphones2, OutputState::default());
+        assert!(text.contains("HEADPHONES #2"));
+        assert!(text.contains("— dB"));
+        assert!(text.contains("MUTE"));
+        assert!(text.contains("?"));
+        assert!(text.contains("MONO"));
+        assert!(text.contains("N/A"));
     }
 
     #[test]

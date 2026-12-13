@@ -6,7 +6,7 @@ Die Zuständigkeiten sollen getrennt bleiben: Die physische Fernbedienung kennt 
 
 ## Aktueller Stand
 
-Der Prototyp `828-remote` ist ein Rust-Programm, das auf dem Computer läuft, auf dem CueMix 5 ausgeführt wird. Es verbindet sich mit CueMix' lokalem WebSocket und bietet ein Karussell für MONITOR und HEADPHONES #1. Lautstärke und Mute gelten für den ausgewählten Ausgang; Mute wird nur bei bekanntem Zustand umgeschaltet. Der Trace erfasste die CueMix-Bridge-HP1-Mute-ID `0404000a` in Zustandsereignissen an der 828 des Benutzers; die Anwendung verfolgt diese ID nun und kann damit Schreibvorgänge senden, deren Wirkung aus der Anwendung heraus muss aber noch geprüft werden. Der Benutzer bestätigt, dass Headphones #1 keine Mono-Steuerung hat; die Oberfläche markiert sie als nicht verfügbar. Die Headphones-#1-Trim-IDs bleiben Community-Kandidaten, die an der Hardware geprüft werden müssen.
+Der Prototyp `828-remote` ist ein Rust-Programm, das auf dem Computer läuft, auf dem CueMix 5 ausgeführt wird. Es verbindet sich mit CueMix' lokalem WebSocket und bietet ein Karussell für MONITOR, HEADPHONES #1 und HEADPHONES #2. Lautstärke und Mute gelten für den ausgewählten Ausgang; Mute wird nur bei bekanntem Zustand umgeschaltet. Der Trace erfasste die HP1-Mute-ID `0404000a` und HP2-Mute-ID `0404000c` in Zustandsereignissen an der 828 des Benutzers; die Anwendung verfolgt beide Zustände und kann Schreibvorgänge senden, deren Wirkung aus der Anwendung heraus muss aber noch geprüft werden. Der Benutzer bestätigt, dass HP1 keine Mono-Steuerung hat; eine HP2-Mono-Zuordnung ist derzeit nicht bekannt, daher markiert die Oberfläche MONO bei beiden Kopfhörerausgängen als nicht verfügbar. Die Kopfhörer-Trim-IDs bleiben Community-Kandidaten, die an der Hardware geprüft werden müssen.
 
 Der Code ist nach Zuständigkeiten aufgeteilt: `src/command.rs` definiert das Enum `ControlCommand`, den Steuerzustand und das synchrone Trait `Command`, das eine Absicht anwendet und gegebenenfalls eine abstrakte Aktion erzeugt. Der CLI-Parser und der Tastaturdecoder übersetzen ihre Auslöser in dasselbe Enum; keiner von beiden erstellt Protokollframes. `src/protocol.rs` zentralisiert benannte CueMix-Parameter-IDs, die Aktionskodierung und die Ereignisdekodierung. `src/main.rs` koordiniert Auslöser, WebSocket-Transport und Tastaturereignisse; `src/ui.rs` zeichnet das kompakte, zentrierte Ratatui-Ausgangskarussell. Eine zukünftige Netzwerkquelle kann daher dieselbe Befehlsschicht verwenden, ohne von Tastatureingaben oder dem Binärprotokoll abhängig zu sein.
 
@@ -16,7 +16,7 @@ Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Pol
 
 ### 1. Befehlsschnittstellen
 
-- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompaktes, zentriertes Ratatui-Karussell mit einer vom Frontdisplay der 828 inspirierten LCD-Anzeige. Die cyanfarbene Teilkreisanzeige in dB ist vom Ausgangsdial des 828-Frontdisplays inspiriert und stellt die Lautstärkeeinstellung dar, keine Audio-Meterdaten. MONITOR-MUTE-/MONO-Status werden für MONITOR verfolgt; Headphones-#1-MUTE wird nur bei bekanntem Zustand umgeschaltet, und dieser Ausgang hat keine MONO-Steuerung. Zeigt Zustand und Fehler an.
+- **Lokale CLI (vorhanden):** Verbindungseinstellungen, Einzelbefehle (`up`, `down`, `mute`, `unmute`) und ein kompaktes, zentriertes Ratatui-Karussell mit einer vom Frontdisplay der 828 inspirierten LCD-Anzeige. Die cyanfarbene Teilkreisanzeige in dB ist vom Ausgangsdial des 828-Frontdisplays inspiriert und stellt die Lautstärkeeinstellung dar, keine Audio-Meterdaten. MUTE-/MONO-Status werden je Ausgang verfolgt; Kopfhörer-MUTE wird nur bei bekanntem Zustand umgeschaltet, und MONO ist für beide Kopfhörerausgänge nicht verfügbar. Zeigt Zustand und Fehler an.
 - **Netzwerk-API (zukünftig):** Nimmt Befehle von der ESP32-Fernbedienung entgegen und gibt relevante Zustände zurück. Sie bietet stabile Fachoperationen statt CueMix-IDs oder Protokollbytes.
 - Schnittstellen rufen die Steuerschicht auf; sie kommunizieren nicht direkt mit dem CueMix-WebSocket.
 
@@ -24,7 +24,7 @@ Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Pol
 
 Definiert transportunabhängige Operationen, zum Beispiel: Ausgang auswählen, dessen Pegel und Mute steuern, MONITOR zwischen Mono und Stereo umschalten und den Zustand jedes Ausgangs abfragen. Diese Schicht verantwortet Grenzen, Semantik und Einheitenumrechnungen.
 
-Die Beziehung `dB = -trim` wurde empirisch nur für MONITOR bestätigt; für Headphones #1 ist sie bis zur Hardwareprüfung vorläufig. Sie ist keine offizielle MOTU-Regel. Unbekannter Zustand muss unbekannt bleiben: Für ein Umschalten von Mute oder MONO darf kein Zustand angenommen werden.
+Die Beziehung `dB = -trim` wurde empirisch nur für MONITOR bestätigt; für die Kopfhörerausgänge ist sie bis zur Hardwareprüfung vorläufig, und die Oberfläche kennzeichnet deren dB-Werte mit vorangestelltem `~`. Sie ist keine offizielle MOTU-Regel. Unbekannter Zustand muss unbekannt bleiben: Für ein Umschalten von Mute oder MONO darf kein Zustand angenommen werden.
 
 ### 3. CueMix-5-Adapter (vorhanden, zu isolieren)
 

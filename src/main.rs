@@ -27,7 +27,7 @@ const INITIAL_REPEAT_DELAY: Duration = Duration::from_millis(750);
 
 fn decode_key(code: KeyCode, modifiers: KeyModifiers, source: OutputSource) -> Option<KeyInput> {
     match code {
-        KeyCode::Left => Some(KeyInput::SelectSource(source.next())),
+        KeyCode::Left => Some(KeyInput::SelectSource(source.previous())),
         KeyCode::Right => Some(KeyInput::SelectSource(source.next())),
         KeyCode::Up => Some(KeyInput::Command(ControlCommand::AdjustVolume {
             source,
@@ -356,8 +356,10 @@ fn format_parameter_event(data: &[u8]) -> Option<String> {
         Some(DeviceEvent::MonitorTrim(_)) => "MONITOR TRIM",
         Some(DeviceEvent::MonitorMono(_)) => "MONITOR MONO",
         Some(DeviceEvent::MonitorMute(_)) => "MONITOR MUTE",
-        Some(DeviceEvent::Headphones1Trim(_)) => "HEADPHONES #1 TRIM",
+        Some(DeviceEvent::Headphones1Trim(_)) => "POSSIBLE HEADPHONES #1 TRIM",
         Some(DeviceEvent::Headphones1Mute(_)) => "HEADPHONES #1 MUTE",
+        Some(DeviceEvent::Headphones2Trim(_)) => "POSSIBLE HEADPHONES #2 TRIM",
+        Some(DeviceEvent::Headphones2Mute(_)) => "HEADPHONES #2 MUTE",
         None => "UNKNOWN PARAMETER",
     };
     Some(format!("RX EVENT {label} [{id}] = 0x{value:02x}"))
@@ -388,6 +390,8 @@ fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
                 || state.monitor.mono.is_none()
                 || state.headphones1.trim.is_none()
                 || state.headphones1.muted.is_none()
+                || state.headphones2.trim.is_none()
+                || state.headphones2.muted.is_none()
         }
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => {
             state.output(source).trim.is_none()
@@ -419,6 +423,10 @@ fn apply_event(state: &mut ControlState, event: DeviceEvent) {
             state.headphones1.trim = Some(value)
         }
         DeviceEvent::Headphones1Mute(value) => update_switch(&mut state.headphones1.muted, value),
+        DeviceEvent::Headphones2Trim(value) if value <= MAX_OUTPUT_TRIM => {
+            state.headphones2.trim = Some(value)
+        }
+        DeviceEvent::Headphones2Mute(value) => update_switch(&mut state.headphones2.muted, value),
         _ => {}
     }
 }
@@ -493,19 +501,23 @@ where
             match message? {
                 Message::Binary(data) => {
                     if let Some(event) = decode_event(&data) {
-                        let value = match (source, event) {
-                            (OutputSource::Monitor, DeviceEvent::MonitorTrim(value))
-                                if value <= MAX_OUTPUT_TRIM =>
-                            {
-                                Some(value)
-                            }
-                            (OutputSource::Headphones1, DeviceEvent::Headphones1Trim(value))
-                                if value <= MAX_OUTPUT_TRIM =>
-                            {
-                                Some(value)
-                            }
-                            _ => None,
-                        };
+                        let value =
+                            match (source, event) {
+                                (OutputSource::Monitor, DeviceEvent::MonitorTrim(value))
+                                    if value <= MAX_OUTPUT_TRIM =>
+                                {
+                                    Some(value)
+                                }
+                                (
+                                    OutputSource::Headphones1,
+                                    DeviceEvent::Headphones1Trim(value),
+                                ) if value <= MAX_OUTPUT_TRIM => Some(value),
+                                (
+                                    OutputSource::Headphones2,
+                                    DeviceEvent::Headphones2Trim(value),
+                                ) if value <= MAX_OUTPUT_TRIM => Some(value),
+                                _ => None,
+                            };
                         if let Some(value) = value
                             && value <= MAX_OUTPUT_TRIM
                             && value == target
@@ -793,6 +805,14 @@ mod tests {
             Some("RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01")
         );
         assert_eq!(
+            format_parameter_event(&[0x04, 0x04, 0, 0x0c, 1]).as_deref(),
+            Some("RX EVENT HEADPHONES #2 MUTE [0404000c] = 0x01")
+        );
+        assert_eq!(
+            format_parameter_event(&[0x13, 0x88, 0, 0x0d, 25]).as_deref(),
+            Some("RX EVENT POSSIBLE HEADPHONES #2 TRIM [1388000d] = 0x19")
+        );
+        assert_eq!(
             format_parameter_event(&[0xaa, 0xbb, 0xcc, 0xdd, 7]).as_deref(),
             Some("RX EVENT UNKNOWN PARAMETER [aabbccdd] = 0x07")
         );
@@ -849,7 +869,7 @@ mod tests {
             &empty
         ));
         assert!(needs_additional_initial_state(Mode::Interactive, &empty));
-        let known_without_headphones_mute = ControlState {
+        let known_without_headphones2_mute = ControlState {
             monitor: OutputState {
                 muted: Some(false),
                 mono: Some(false),
@@ -857,14 +877,19 @@ mod tests {
             },
             headphones1: OutputState {
                 trim: Some(40),
+                muted: Some(false),
+                ..OutputState::default()
+            },
+            headphones2: OutputState {
+                trim: Some(35),
                 ..OutputState::default()
             },
         };
-        let mut fully_known = known_without_headphones_mute;
-        fully_known.headphones1.muted = Some(false);
+        let mut fully_known = known_without_headphones2_mute;
+        fully_known.headphones2.muted = Some(false);
         assert!(needs_additional_initial_state(
             Mode::Interactive,
-            &known_without_headphones_mute
+            &known_without_headphones2_mute
         ));
         assert!(!needs_additional_initial_state(
             Mode::Interactive,
@@ -883,10 +908,14 @@ mod tests {
         apply_event(&mut state, DeviceEvent::MonitorMute(1));
         apply_event(&mut state, DeviceEvent::Headphones1Trim(31));
         apply_event(&mut state, DeviceEvent::Headphones1Mute(1));
+        apply_event(&mut state, DeviceEvent::Headphones2Trim(22));
+        apply_event(&mut state, DeviceEvent::Headphones2Mute(0));
         assert_eq!(state.monitor.trim, Some(57));
         assert_eq!(state.monitor.muted, Some(true));
         assert_eq!(state.headphones1.trim, Some(31));
         assert_eq!(state.headphones1.muted, Some(true));
+        assert_eq!(state.headphones2.trim, Some(22));
+        assert_eq!(state.headphones2.muted, Some(false));
     }
 
     #[test]
@@ -933,7 +962,31 @@ mod tests {
             Some(KeyInput::SelectSource(OutputSource::Headphones1))
         );
         assert_eq!(
+            decode_key(
+                KeyCode::Right,
+                KeyModifiers::NONE,
+                OutputSource::Headphones1
+            ),
+            Some(KeyInput::SelectSource(OutputSource::Headphones2))
+        );
+        assert_eq!(
+            decode_key(KeyCode::Left, KeyModifiers::NONE, OutputSource::Headphones2),
+            Some(KeyInput::SelectSource(OutputSource::Headphones1))
+        );
+        assert_eq!(
             decode_key(KeyCode::Left, KeyModifiers::NONE, OutputSource::Headphones1),
+            Some(KeyInput::SelectSource(OutputSource::Monitor))
+        );
+        assert_eq!(
+            decode_key(KeyCode::Left, KeyModifiers::NONE, OutputSource::Monitor),
+            Some(KeyInput::SelectSource(OutputSource::Headphones2))
+        );
+        assert_eq!(
+            decode_key(
+                KeyCode::Right,
+                KeyModifiers::NONE,
+                OutputSource::Headphones2
+            ),
             Some(KeyInput::SelectSource(OutputSource::Monitor))
         );
     }
