@@ -8,3 +8,11 @@ run = "cargo build"
 [tasks.control]
 description = "Lance 828 Remote (ex. mise run control -- up)"
 run = "cargo run --"
+
+[tasks."rest:once"]
+description = "Une requête volume : POST|PUT sortie dB"
+run = "bash scripts/rest-volume.sh once"
+
+[tasks."rest:loop"]
+description = "Volume en boucle : POST sortie delta répétitions [pause_ms] ou PUT sortie début fin [pause_ms]"
+run = "bash scripts/rest-volume.sh loop"

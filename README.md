@@ -38,6 +38,65 @@ In the panel picker, press Space to toggle outputs, Enter to save the selection,
 
 Press `t` to open the color-theme picker. Use ↑/↓ to preview MOTU Midnight, Dracula, Nord, Gruvbox Dark, and Tokyo Night on the full interface; Enter saves the selection as `theme = "nord"` in `~/.config/remote-828.toml`, while Esc cancels.
 
+## Serveur REST local (optionnel)
+
+Lancez CueMix, puis `cargo run -- serve` (les options de connexion CueMix habituelles restent disponibles). Ce mode écoute uniquement sur `127.0.0.1:8280`, sans authentification : ne l’exposez pas au réseau et ne l’utilisez que sur une machine de confiance. Arrêtez-le avec Ctrl-C. Le mode interactif reste le comportement par défaut.
+
+**Attention : le volume après écriture est une estimation, pas une confirmation du matériel.** Il peut différer du volume réel ; les commandes relatives suivantes utilisent cette estimation. Un contrôle externe peut entrer en concurrence avec le serveur et son changement peut être écrasé. Vérifiez le matériel, notamment avant une augmentation du volume.
+
+```sh
+curl -X POST http://127.0.0.1:8280/volume/monitor \
+  -H 'Content-Type: application/json' -d '{"db":-3}'
+```
+
+Les sorties sont `monitor`, `headphones1` et `headphones2`. Pour `POST` (variation relative), `db` est un entier non nul de -100 à 100 : positif pour augmenter, négatif pour diminuer. Le réglage est borné entre -100 et 0 dB. Les requêtes sont traitées en série ; tant que CueMix n’a pas transmis le volume initial de la sortie, le serveur répond 409 (`unknown_volume`) sans écrire. Une réponse 200 contient `status` (`sent` ou `limit`) et le `trim` estimé (atténuation positive en dB). `sent` signifie seulement que les trames ont été envoyées, pas que le matériel a confirmé le réglage. La conversion en dB des casques reste provisoire.
+
+Pour un potentiomètre, `PUT` fixe une **cible absolue** en dB (entier de -100 à 0, où 0 est le maximum). Par exemple, uniquement si le casque est actuellement **plus fort** que -60 dB :
+
+```sh
+curl -X PUT http://127.0.0.1:8280/volume/headphones2 \
+  -H 'Content-Type: application/json' -d '{"db":-60}'
+```
+
+Le serveur conserve la dernière cible d’une suite de `PUT` déjà en attente pour la même sortie, dans l’ordre d’arrivée dans la file. Un `POST` ou un changement de sortie interrompt le regroupement. Une cible remplacée reçoit 200 avec `status: "superseded"` et `trim: null`. Une cible déjà égale à l’estimation reçoit `unchanged`, sans écriture. Les mêmes contrôles de volume initial et de cohérence s’appliquent aux deux méthodes.
+
+Il n’y a pas de temporisation : des requêtes successives attendant chacune leur réponse ne sont pas regroupées. Côté télécommande, gardez une seule requête en vol et, pendant son envoi, retenez uniquement la dernière position à transmettre ensuite. Cela évite aussi qu’une ancienne cible arrive après la dernière.
+
+Pour chaque casque, les deux canaux doivent d’abord avoir chacun une valeur connue et identique ; sinon le serveur refuse le réglage avec 409 (`unknown_volume`). Après un envoi réussi, les deux canaux sont estimés à la valeur demandée, sans attendre d’écho : les requêtes suivantes restent possibles. Les événements reçus ultérieurement actualisent l’estimation ; si les canaux diffèrent, les réglages sont refusés jusqu’à ce qu’ils concordent. Les événements ne sont pas corrélés aux écritures et ne constituent pas une confirmation. Les messages CueMix déjà disponibles sont traités avant les requêtes, mais un changement externe peut survenir après cette lecture et avant l’écriture : l’estimation peut alors être périmée et écraser ce changement. Un flux continu de messages peut retarder les requêtes. En cas d’échec ou de délai d’écriture dépassé (deux secondes pour l’ensemble des trames, y compris les réponses Pong), ou de déconnexion CueMix, le serveur s’arrête ; une écriture peut avoir été partiellement ou entièrement reçue, notamment sur un casque. Une réponse d’erreur n’est pas garantie : vérifiez le matériel avant de le relancer. Une requête annulée avant son traitement est ignorée ; une annulation après le début du traitement n’annule pas l’écriture.
+
+Le serveur refuse tout en-tête `Origin` et exige `Host: localhost:8280` ou `Host: 127.0.0.1:8280` (403 sinon). Réponses possibles aussi : 400 pour une valeur invalide, 404 pour une sortie inconnue, 503 en cas d’indisponibilité.
+
+### Journaux du serveur
+
+```sh
+mise run control -- serve --no-logs
+mise run control -- serve --log-level debug
+```
+
+Les journaux `REST` et `WS` vont sur la sortie d’erreur. Chaque niveau inclut les précédents :
+
+- `off` (ou `--no-logs`) : aucun journal. Une erreur fatale reste affichée si le programme s’arrête.
+- `error` : erreurs de communication et réponses HTTP 5xx.
+- `warn` : requêtes refusées (HTTP 4xx).
+- `info` (par défaut) : connexion CueMix et adresse d’écoute REST.
+- `debug` : requêtes, sorties, valeurs, résultats, événements CueMix décodés et écritures.
+- `trace` : Ping/Pong et trames non décodées, sans leur contenu.
+
+Même en `trace`, les journaux n’incluent ni l’URL CueMix, ni les en-têtes, ni les corps de requête bruts. Les écritures sont annoncées avant leur envoi et ne confirment pas leur réception par le matériel.
+
+### Tester le volume avec Mise
+
+Démarrez `mise run control -- serve` dans un terminal. Dans un autre, choisissez **une** commande. Ces tests agissent sur la 828 : vérifiez le niveau de départ avant un `PUT`, qui peut augmenter le volume dès la première requête.
+
+```sh
+mise run rest:once POST headphones2 -1        # baisser de 1 dB
+mise run rest:once PUT headphones2 -60        # fixer à -60 dB
+mise run rest:loop POST headphones2 -1 5 100  # 5 baisses de 1 dB, pause de 100 ms
+mise run rest:loop PUT headphones2 -60 -65 20 # -60, -61, …, -65 dB, pause de 20 ms
+```
+
+La boucle `POST` accepte 1 à 100 répétitions. La boucle `PUT` avance de 1 dB dans un sens ou l’autre, bornes incluses. La pause finale en argument est facultative (0 à 60000 ms, 0 par défaut). Chaque appel attend la réponse précédente et la boucle s’arrête à la première erreur. Pour simuler des consignes déjà en file sans toucher au matériel : `cargo test pot_burst -- --nocapture`.
+
 ## Live protocol trace
 
 Run `mise run control -- trace` to connect as a passive WebSocket client. Trace does not write CueMix parameters or sit between CueMix and the service. By default it prints every received binary frame in hexadecimal; `--raw` explicitly selects this view. For a quieter live view, use `mise run control -- trace --events`: it prints five-byte parameter-event candidates (`4-byte ID + 1-byte value`), labels known IDs, and keeps unknown IDs visible. Other frame lengths are hidden in this mode. This is a heuristic for the observed protocol, not an official MOTU specification; use raw mode to inspect everything.

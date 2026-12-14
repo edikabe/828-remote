@@ -1,0 +1,833 @@
+use crate::{
+    apply_event,
+    command::{ControlCommand, ControlState, Direction, MAX_OUTPUT_TRIM, OutputSource},
+    protocol::{
+        Event, PARAMETER_ID_HEADPHONES_1_TRIM, PARAMETER_ID_HEADPHONES_2_TRIM, decode_event,
+    },
+    send_command,
+};
+use axum::{
+    Json, Router,
+    extract::Request as HttpRequest,
+    extract::{Path, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::post,
+};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use serde::{Deserialize, Serialize};
+use std::error::Error;
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::Duration,
+};
+use tokio_tungstenite::tungstenite::Message;
+
+pub struct ServerLogger;
+
+impl log::Log for ServerLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        // Never print dependency traces (WebSocket URLs, headers, raw frames).
+        matches!(metadata.target(), module_path!() | env!("CARGO_CRATE_NAME"))
+            && metadata.level() <= log::max_level()
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            eprintln!("[{}] {}", record.level(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Adjustment {
+    db: i16,
+}
+
+#[derive(Serialize)]
+struct ResultBody {
+    status: &'static str,
+    trim: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Volume {
+    Relative(i16),
+    Absolute(i16),
+}
+
+type Request = (
+    OutputSource,
+    Volume,
+    oneshot::Sender<(StatusCode, ResultBody)>,
+);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn safe_headers(headers: &HeaderMap) -> bool {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    matches!(
+        hosts.next().and_then(|v| v.to_str().ok()),
+        Some("localhost:8280" | "127.0.0.1:8280")
+    ) && hosts.next().is_none()
+        && !headers.contains_key(header::ORIGIN)
+}
+
+async fn guard(request: HttpRequest, next: Next) -> Result<Response, StatusCode> {
+    let method = match *request.method() {
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        _ => "autre",
+    };
+    log::debug!("REST: requête {method}");
+    if !safe_headers(request.headers()) {
+        log::warn!("REST: réponse 403");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let response = next.run(request).await;
+    let status = response.status();
+    if status.is_server_error() {
+        log::error!("REST: réponse {status}");
+    } else if status.is_client_error() {
+        log::warn!("REST: réponse {status}");
+    } else {
+        log::debug!("REST: réponse {status}");
+    }
+    Ok(response)
+}
+
+#[derive(Default)]
+struct Tracking {
+    invalid: [bool; 3],
+    channels: [[Option<u8>; 2]; 2],
+}
+
+fn index(source: OutputSource) -> usize {
+    match source {
+        OutputSource::Monitor => 0,
+        OutputSource::Headphones1 => 1,
+        OutputSource::Headphones2 => 2,
+    }
+}
+
+impl Tracking {
+    fn event(&mut self, state: &mut ControlState, data: &[u8]) {
+        let Some(event) = decode_event(data) else {
+            return;
+        };
+        let (source, value, channel) = match event {
+            Event::MonitorTrim(v) => (OutputSource::Monitor, v, 0),
+            Event::Headphones1Trim(v) => (
+                OutputSource::Headphones1,
+                v,
+                if data[..4] == PARAMETER_ID_HEADPHONES_1_TRIM[0] {
+                    0
+                } else {
+                    1
+                },
+            ),
+            Event::Headphones2Trim(v) => (
+                OutputSource::Headphones2,
+                v,
+                if data[..4] == PARAMETER_ID_HEADPHONES_2_TRIM[0] {
+                    0
+                } else {
+                    1
+                },
+            ),
+            _ => {
+                apply_event(state, event);
+                return;
+            }
+        };
+        let i = index(source);
+        if self.invalid[i] {
+            return;
+        }
+        if value > MAX_OUTPUT_TRIM {
+            self.invalid[i] = true;
+            state.output_mut(source).trim = None;
+        } else {
+            if i > 0 {
+                self.channels[i - 1][channel] = Some(value);
+            }
+            if i == 0 {
+                state.output_mut(source).trim = Some(value);
+            } else {
+                let [left, right] = self.channels[i - 1];
+                state.output_mut(source).trim = if left.is_some() && left == right {
+                    left
+                } else {
+                    None
+                };
+            }
+        }
+    }
+}
+
+async fn adjust(
+    method: Method,
+    Path(output): Path<String>,
+    State(tx): State<mpsc::Sender<Request>>,
+    Json(body): Json<Adjustment>,
+) -> (StatusCode, Json<ResultBody>) {
+    let source = match output.as_str() {
+        "monitor" => OutputSource::Monitor,
+        "headphones1" => OutputSource::Headphones1,
+        "headphones2" => OutputSource::Headphones2,
+        _ => {
+            log::debug!("REST: sortie inconnue");
+            return response(StatusCode::NOT_FOUND, "unknown_output", None);
+        }
+    };
+    let db = body.db;
+    log::debug!("REST: {method} {source:?} db={db}");
+    let max = i16::from(MAX_OUTPUT_TRIM);
+    let volume = match method {
+        Method::POST if db != 0 && (-max..=max).contains(&db) => Volume::Relative(db),
+        Method::PUT if (-max..=0).contains(&db) => Volume::Absolute(db),
+        _ => return response(StatusCode::BAD_REQUEST, "invalid_db", None),
+    };
+    let (reply, rx) = oneshot::channel();
+    if tx.send((source, volume, reply)).await.is_err() {
+        return response(StatusCode::SERVICE_UNAVAILABLE, "disconnected", None);
+    }
+    match rx.await {
+        Ok((status, body)) => (status, Json(body)),
+        Err(_) => response(StatusCode::SERVICE_UNAVAILABLE, "disconnected", None),
+    }
+}
+
+fn response(
+    status: StatusCode,
+    message: &'static str,
+    trim: Option<u8>,
+) -> (StatusCode, Json<ResultBody>) {
+    (
+        status,
+        Json(ResultBody {
+            status: message,
+            trim,
+        }),
+    )
+}
+
+async fn execute<S>(
+    socket: &mut S,
+    state: &mut ControlState,
+    tracking: &mut Tracking,
+    source: OutputSource,
+    volume: Volume,
+) -> Result<(StatusCode, ResultBody), Box<dyn Error>>
+where
+    S: Sink<Message> + Unpin,
+    S::Error: Error + 'static,
+{
+    let i = index(source);
+    let Some(trim) = state
+        .output(source)
+        .trim
+        .filter(|&trim| i == 0 || tracking.channels[i - 1] == [Some(trim); 2])
+    else {
+        return Ok((
+            StatusCode::CONFLICT,
+            ResultBody {
+                status: "unknown_volume",
+                trim: None,
+            },
+        ));
+    };
+    let db = match volume {
+        Volume::Relative(delta) => delta,
+        Volume::Absolute(target) => target + i16::from(trim),
+    };
+    let command = ControlCommand::AdjustVolume {
+        source,
+        direction: if db > 0 {
+            Direction::Louder
+        } else {
+            Direction::Quieter
+        },
+        step: db.unsigned_abs() as u8,
+    };
+    match tokio::time::timeout(WRITE_TIMEOUT, send_command(socket, state, command)).await {
+        Ok(Ok(action)) => {
+            if action.is_some() && index(source) > 0 {
+                tracking.channels[index(source) - 1] = [state.output(source).trim; 2];
+            }
+            Ok((
+                StatusCode::OK,
+                ResultBody {
+                    status: match (action, volume) {
+                        (Some(_), _) => "sent",
+                        (None, Volume::Absolute(_)) => "unchanged",
+                        _ => "limit",
+                    },
+                    trim: state.output(source).trim,
+                },
+            ))
+        }
+        result => {
+            log::error!("WS: écriture échouée ou délai dépassé");
+            state.output_mut(source).trim = None;
+            if index(source) > 0 {
+                tracking.channels[index(source) - 1] = [None; 2];
+            }
+            Err(match result {
+                Ok(Err(error)) => error,
+                Err(error) => error.into(),
+                Ok(Ok(_)) => unreachable!(),
+            })
+        }
+    }
+}
+
+async fn process_request<S>(
+    socket: &mut S,
+    state: &mut ControlState,
+    tracking: &mut Tracking,
+    (source, volume, reply): Request,
+) -> Result<(), Box<dyn Error>>
+where
+    S: Sink<Message> + Unpin,
+    S::Error: Error + 'static,
+{
+    if reply.is_closed() {
+        log::debug!("REST: {source:?} {volume:?} annulé avant traitement");
+        return Ok(());
+    }
+    match execute(socket, state, tracking, source, volume).await {
+        Ok(result) => {
+            log::debug!(
+                "REST: résultat {source:?} {volume:?} status={} trim={:?}",
+                result.1.status,
+                result.1.trim
+            );
+            let _ = reply.send(result);
+            Ok(())
+        }
+        Err(_) => {
+            log::error!("REST: résultat {source:?} {volume:?} status=write_failed");
+            let _ = reply.send((
+                StatusCode::SERVICE_UNAVAILABLE,
+                ResultBody {
+                    status: "write_failed",
+                    trim: None,
+                },
+            ));
+            Err("CueMix write failed or timed out".into())
+        }
+    }
+}
+
+// Only adjacent absolute targets for the same output can replace each other.
+fn latest_target(
+    mut current: Request,
+    rx: &mut mpsc::Receiver<Request>,
+    deferred: &mut Option<Request>,
+) -> Request {
+    if matches!(current.1, Volume::Absolute(_)) {
+        for _ in 0..rx.len() {
+            let Ok(next) = rx.try_recv() else { break };
+            if next.2.is_closed() {
+                continue;
+            }
+            if next.0 != current.0 || matches!(next.1, Volume::Relative(_)) {
+                *deferred = Some(next);
+                break;
+            }
+            log::debug!("REST: {:?} {:?} status=superseded", current.0, current.1);
+            let _ = current.2.send((
+                StatusCode::OK,
+                ResultBody {
+                    status: "superseded",
+                    trim: None,
+                },
+            ));
+            current = next;
+        }
+    }
+    current
+}
+
+enum Input {
+    Device(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
+    Request(Option<Request>),
+}
+
+async fn next_input<S>(
+    socket: &mut S,
+    rx: &mut mpsc::Receiver<Request>,
+    deferred: &mut Option<Request>,
+) -> Input
+where
+    S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    tokio::select! {
+        biased;
+        message = socket.next() => Input::Device(message),
+        request = async {
+            match deferred.take() {
+                Some(request) => Some(request),
+                None => rx.recv().await,
+            }
+        } => Input::Request(request.map(|r| latest_target(r, rx, deferred))),
+    }
+}
+
+pub async fn serve<S>(mut socket: S, mut state: ControlState) -> Result<(), Box<dyn Error>>
+where
+    S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + Unpin,
+{
+    // A single decoded headphone event cannot establish both channel values.
+    state.headphones1.trim = None;
+    state.headphones2.trim = None;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8280").await?;
+    let (tx, mut rx) = mpsc::channel::<Request>(32);
+    let app = Router::new()
+        .route("/volume/{output}", post(adjust).put(adjust))
+        .layer(middleware::from_fn(guard))
+        .with_state(tx);
+    let mut tracking = Tracking::default();
+    log::info!("REST: http://127.0.0.1:8280");
+    let server = async { axum::serve(listener, app).await };
+    tokio::pin!(server);
+    let mut deferred = None;
+    loop {
+        tokio::select! {
+            result = &mut server => return result.map_err(Into::into),
+            input = next_input(&mut socket, &mut rx, &mut deferred) => match input {
+                Input::Request(Some(request)) => process_request(&mut socket, &mut state, &mut tracking, request).await?,
+                Input::Request(None) => return Err("REST request queue closed".into()),
+                Input::Device(Some(Ok(Message::Binary(data)))) => {
+                    if let Some(event) = decode_event(&data) {
+                        log::debug!("WS: réception {event:?}");
+                    } else {
+                        log::trace!("WS: réception binaire inconnue longueur={}", data.len());
+                    }
+                    tracking.event(&mut state, &data);
+                },
+                Input::Device(Some(Ok(Message::Ping(data)))) => {
+                    log::trace!("WS: réception Ping longueur={}", data.len());
+                    log::trace!("WS: envoi Pong longueur={}", data.len());
+                    if !matches!(tokio::time::timeout(WRITE_TIMEOUT, socket.send(Message::Pong(data))).await, Ok(Ok(()))) {
+                        log::error!("WS: échec ou délai dépassé pour Pong");
+                        return Err("CueMix Pong failed".into());
+                    }
+                },
+                Input::Device(Some(Ok(Message::Pong(data)))) => log::trace!("WS: réception Pong longueur={}", data.len()),
+                Input::Device(Some(Ok(Message::Text(data)))) => log::trace!("WS: réception texte longueur={}", data.len()),
+                Input::Device(Some(Ok(Message::Close(_))) | None) => {
+                    log::error!("WS: connexion fermée");
+                    return Err("CueMix disconnected".into());
+                },
+                Input::Device(Some(Err(_))) => {
+                    log::error!("WS: erreur de réception");
+                    return Err("CueMix receive failed".into());
+                },
+                Input::Device(Some(Ok(Message::Frame(_)))) => log::trace!("WS: réception trame inconnue"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::sink;
+
+    #[test]
+    fn host_and_origin_are_restricted() {
+        let mut headers = HeaderMap::new();
+        assert!(!safe_headers(&headers));
+        headers.insert(header::HOST, "localhost:8280".parse().unwrap());
+        assert!(safe_headers(&headers));
+        headers.insert(header::HOST, "127.0.0.1:8280".parse().unwrap());
+        assert!(safe_headers(&headers));
+        headers.insert(header::ORIGIN, "http://localhost:8280".parse().unwrap());
+        assert!(!safe_headers(&headers));
+        headers.remove(header::ORIGIN);
+        headers.insert(header::HOST, "evil.example:8280".parse().unwrap());
+        assert!(!safe_headers(&headers));
+    }
+
+    #[tokio::test]
+    async fn repeated_hp2_writes_without_echo_use_estimated_channels() {
+        let mut state = ControlState::default();
+        let mut tracking = Tracking::default();
+        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0d, 28]);
+        tracking.event(&mut state, &[0x13, 0x88, 0, 0x09, 28]);
+        let mut socket = sink::drain::<Message>();
+        for expected in [27, 26] {
+            let (status, result) = execute(
+                &mut socket,
+                &mut state,
+                &mut tracking,
+                OutputSource::Headphones2,
+                Volume::Relative(1),
+            )
+            .await
+            .unwrap();
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(result.status, "sent");
+            assert_eq!(result.trim, Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn headphones_require_equal_channels_and_latest_matching_events() {
+        for (source, a, b) in [
+            (OutputSource::Headphones1, 0x0f, 0x0b),
+            (OutputSource::Headphones2, 0x0d, 0x09),
+        ] {
+            let mut state = ControlState::default();
+            // Even pre-populated state cannot stand in for two channel events.
+            state.output_mut(source).trim = Some(20);
+            let mut tracking = Tracking::default();
+            let mut socket = sink::drain::<Message>();
+            assert_eq!(
+                execute(
+                    &mut socket,
+                    &mut state,
+                    &mut tracking,
+                    source,
+                    Volume::Relative(1)
+                )
+                .await
+                .unwrap()
+                .1
+                .status,
+                "unknown_volume"
+            );
+            tracking.event(&mut state, &[0x13, 0x88, 0, a, 20]);
+            assert_eq!(state.output(source).trim, None);
+            tracking.event(&mut state, &[0x13, 0x88, 0, b, 21]);
+            assert_eq!(
+                execute(
+                    &mut socket,
+                    &mut state,
+                    &mut tracking,
+                    source,
+                    Volume::Relative(1)
+                )
+                .await
+                .unwrap()
+                .1
+                .status,
+                "unknown_volume"
+            );
+            tracking.event(&mut state, &[0x13, 0x88, 0, b, 20]);
+            assert_eq!(
+                execute(
+                    &mut socket,
+                    &mut state,
+                    &mut tracking,
+                    source,
+                    Volume::Relative(1)
+                )
+                .await
+                .unwrap()
+                .1
+                .status,
+                "sent"
+            );
+            // An external change to one channel makes the estimate unsafe.
+            tracking.event(&mut state, &[0x13, 0x88, 0, a, 25]);
+            assert_eq!(
+                execute(
+                    &mut socket,
+                    &mut state,
+                    &mut tracking,
+                    source,
+                    Volume::Relative(1)
+                )
+                .await
+                .unwrap()
+                .1
+                .status,
+                "unknown_volume"
+            );
+            tracking.event(&mut state, &[0x13, 0x88, 0, b, 25]);
+            assert_eq!(state.output(source).trim, Some(25));
+            assert_eq!(
+                execute(
+                    &mut socket,
+                    &mut state,
+                    &mut tracking,
+                    source,
+                    Volume::Relative(1)
+                )
+                .await
+                .unwrap()
+                .1
+                .status,
+                "sent"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ready_device_events_and_disconnect_precede_requests() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let (reply, result) = oneshot::channel();
+        tx.send((OutputSource::Monitor, Volume::Relative(1), reply))
+            .await
+            .unwrap();
+        let mut events =
+            futures_util::stream::iter([Ok(Message::Binary(vec![0x13, 0x93, 0, 0, 30].into()))]);
+        let mut state = ControlState::default();
+        state.monitor.trim = Some(20);
+        let mut tracking = Tracking::default();
+        match next_input(&mut events, &mut rx, &mut None).await {
+            Input::Device(Some(Ok(Message::Binary(data)))) => tracking.event(&mut state, &data),
+            _ => panic!("device event must come first"),
+        }
+        // The ready disconnect must also precede the queued request.
+        assert!(matches!(
+            next_input(&mut events, &mut rx, &mut None).await,
+            Input::Device(None)
+        ));
+        let mut idle = futures_util::stream::pending();
+        let Input::Request(Some(request)) = next_input(&mut idle, &mut rx, &mut None).await else {
+            panic!("request should be ready");
+        };
+        process_request(
+            &mut sink::drain::<Message>(),
+            &mut state,
+            &mut tracking,
+            request,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.await.unwrap().1.trim, Some(29));
+    }
+
+    #[tokio::test]
+    async fn stalled_second_headphone_frame_fails_closed() {
+        let mut state = ControlState::default();
+        let mut tracking = Tracking::default();
+        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0f, 20]);
+        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0b, 20]);
+        let socket = sink::unfold(0, |count, _: Message| async move {
+            if count == 0 {
+                Ok::<_, std::io::Error>(count + 1)
+            } else {
+                std::future::pending().await
+            }
+        });
+        tokio::pin!(socket);
+        let (reply, result) = oneshot::channel();
+        assert!(
+            process_request(
+                &mut socket,
+                &mut state,
+                &mut tracking,
+                (OutputSource::Headphones1, Volume::Relative(1), reply)
+            )
+            .await
+            .is_err()
+        );
+        let (status, body) = result.await.unwrap();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body.status, "write_failed");
+        assert_eq!(state.headphones1.trim, None);
+    }
+
+    #[tokio::test]
+    async fn cancelled_request_is_not_executed() {
+        let mut state = ControlState::default();
+        state.monitor.trim = Some(20);
+        let mut tracking = Tracking::default();
+        let mut socket = sink::drain::<Message>();
+        let (reply, receiver) = oneshot::channel();
+        drop(receiver);
+        process_request(
+            &mut socket,
+            &mut state,
+            &mut tracking,
+            (OutputSource::Monitor, Volume::Relative(1), reply),
+        )
+        .await
+        .unwrap();
+        assert_eq!(state.monitor.trim, Some(20));
+    }
+
+    #[tokio::test]
+    async fn failed_second_headphone_frame_invalidates_state() {
+        let mut state = ControlState::default();
+        let mut tracking = Tracking::default();
+        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0f, 20]);
+        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0b, 20]);
+        let socket = sink::unfold(0, |count, _: Message| async move {
+            if count == 0 {
+                Ok(count + 1)
+            } else {
+                Err(std::io::Error::other("write failed"))
+            }
+        });
+        tokio::pin!(socket);
+        assert!(
+            execute(
+                &mut socket,
+                &mut state,
+                &mut tracking,
+                OutputSource::Headphones1,
+                Volume::Relative(1)
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(state.headphones1.trim, None);
+        assert_eq!(tracking.channels[0], [None; 2]);
+    }
+
+    #[tokio::test]
+    async fn pot_burst_sends_last_target_then_preserves_relative_steps() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut replies = Vec::new();
+        for volume in [
+            Volume::Absolute(-21),
+            Volume::Absolute(-22),
+            Volume::Absolute(-23),
+            Volume::Relative(-1),
+            Volume::Absolute(-24),
+        ] {
+            let (reply, result) = oneshot::channel();
+            tx.try_send((OutputSource::Headphones2, volume, reply))
+                .unwrap();
+            replies.push(result);
+        }
+        let mut state = ControlState::default();
+        let mut tracking = Tracking::default();
+        for id in [0x0d, 0x09] {
+            tracking.event(&mut state, &[0x13, 0x88, 0, id, 20]);
+        }
+        let mut idle = futures_util::stream::pending();
+        let mut frames = Vec::new();
+        let mut socket = sink::unfold((), |(), frame: Message| {
+            frames.push(frame);
+            std::future::ready(Ok::<_, std::io::Error>(()))
+        });
+        let mut deferred = None;
+        while deferred.is_some() || !rx.is_empty() {
+            let Input::Request(Some(request)) = next_input(&mut idle, &mut rx, &mut deferred).await
+            else {
+                panic!()
+            };
+            process_request(&mut socket, &mut state, &mut tracking, request)
+                .await
+                .unwrap();
+        }
+        for (reply, expected) in
+            replies
+                .into_iter()
+                .zip(["superseded", "superseded", "sent", "sent", "unchanged"])
+        {
+            assert_eq!(reply.await.unwrap().1.status, expected);
+        }
+        let expected: Vec<_> = [23, 24]
+            .into_iter()
+            .flat_map(|trim| {
+                crate::protocol::encode_action(crate::command::ControlAction::SetVolume {
+                    source: OutputSource::Headphones2,
+                    trim,
+                })
+                .unwrap()
+                .into_iter()
+                .map(|frame| Message::Binary(frame.into()))
+            })
+            .collect();
+        assert_eq!(frames, expected);
+    }
+
+    #[tokio::test]
+    async fn absolute_targets_reject_invalid_levels_and_unknown_state() {
+        let (tx, _rx) = mpsc::channel(1);
+        for db in [-101, 1] {
+            let (status, _) = adjust(
+                Method::PUT,
+                Path("monitor".into()),
+                State(tx.clone()),
+                Json(Adjustment { db }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        let (status, _) = execute(
+            &mut sink::drain::<Message>(),
+            &mut ControlState::default(),
+            &mut Tracking::default(),
+            OutputSource::Monitor,
+            Volume::Absolute(0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn validates_requests() {
+        let (tx, _) = mpsc::channel(1);
+        let (status, _) = adjust(
+            Method::POST,
+            Path("bad".into()),
+            State(tx.clone()),
+            Json(Adjustment { db: 1 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = adjust(
+            Method::POST,
+            Path("monitor".into()),
+            State(tx),
+            Json(Adjustment { db: 101 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn unknown_and_relative_volume_are_safe() {
+        let mut state = ControlState::default();
+        let mut socket = sink::drain::<Message>();
+        let mut tracking = Tracking::default();
+        let (status, _) = execute(
+            &mut socket,
+            &mut state,
+            &mut tracking,
+            OutputSource::Monitor,
+            Volume::Relative(3),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::CONFLICT);
+        state.monitor.trim = Some(2);
+        let (_, result) = execute(
+            &mut socket,
+            &mut state,
+            &mut tracking,
+            OutputSource::Monitor,
+            Volume::Relative(3),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.trim, Some(0));
+        tracking.event(&mut state, &[0x13, 0x93, 0, 0, 0]);
+        let (_, result) = execute(
+            &mut socket,
+            &mut state,
+            &mut tracking,
+            OutputSource::Monitor,
+            Volume::Relative(-5),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.trim, Some(5));
+        assert_eq!(state.headphones1.trim, None);
+    }
+}

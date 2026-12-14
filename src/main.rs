@@ -2,6 +2,7 @@ mod command;
 mod locale;
 mod preferences;
 mod protocol;
+mod rest;
 mod theme;
 mod ui;
 
@@ -90,6 +91,7 @@ enum TraceFormat {
 enum Mode {
     Interactive,
     Trace(TraceFormat),
+    Rest,
     Command(ControlCommand),
 }
 
@@ -168,6 +170,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .parse::<u16>()?;
     let mut serial = env::var("MOTU_SERIAL").unwrap_or_else(|_| DEFAULT_SERIAL.to_owned());
     let mut mode = None;
+    let mut log_level = None;
     let mut args = env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -221,6 +224,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 )))
             }
             "interactive" => mode = Some(Mode::Interactive),
+            "serve" => mode = Some(Mode::Rest),
+            "--no-logs" => log_level = Some(log::LevelFilter::Off),
+            "--log-level" => {
+                let value = args.next().ok_or_else(|| {
+                    locale
+                        .text("MISSING_OPTION")
+                        .replace("{OPTION}", "--log-level")
+                })?;
+                log_level = Some(
+                    value
+                        .parse::<log::LevelFilter>()
+                        .map_err(|_| "--log-level: off|error|warn|info|debug|trace")?,
+                );
+            }
             "trace" => {
                 let format = match trace_format_option(args.peek().map(String::as_str)) {
                     Some(format) => {
@@ -252,6 +269,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         .replace("{PORT}", &port.to_string())
                         .replace("{SERIAL}", &serial)
                 );
+                println!(
+                    "serve [--no-logs | --log-level off|error|warn|info|debug|trace]: REST API on 127.0.0.1:8280 (POST/PUT /volume/{{monitor|headphones1|headphones2}})"
+                );
                 return Ok(());
             }
             _ => {
@@ -263,6 +283,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err(locale.text("BAD_HOST_SERIAL").into());
     }
     let mode = mode.unwrap_or(Mode::Interactive);
+    if matches!(mode, Mode::Rest) {
+        log::set_logger(&rest::ServerLogger).map_err(|_| "Cannot initialize server logger")?;
+        log::set_max_level(log_level.unwrap_or(log::LevelFilter::Info));
+    } else if log_level.is_some() {
+        return Err("--log-level / --no-logs: serve only".into());
+    }
     let initial_source = match mode {
         Mode::Interactive => {
             let enabled = locale::Locale::load_enabled_outputs();
@@ -281,8 +307,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Theme::default()
     };
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
-    println!("{}", locale.text("CONNECTING").replace("{URL}", &url));
-    let (mut socket, _) = connect_async(&url).await?;
+    if matches!(mode, Mode::Rest) {
+        log::info!("WS: connexion CueMix");
+    } else {
+        println!("{}", locale.text("CONNECTING").replace("{URL}", &url));
+    }
+    let (mut socket, _) = if matches!(mode, Mode::Rest) {
+        connect_async(&url)
+            .await
+            .map_err(|_| "CueMix connection failed")?
+    } else {
+        connect_async(&url).await?
+    };
+    if matches!(mode, Mode::Rest) {
+        log::info!("WS: connexion établie");
+    }
     let mut state = ControlState::default();
     if let Some(source) = required_initial_volume(mode, initial_source) {
         println!(
@@ -331,7 +370,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .text("TIMEOUT_VOLUME")
                 .replace("{SOURCE}", source.label())
         })??;
-    } else {
+    } else if !matches!(mode, Mode::Rest) {
         println!("{}", locale.text("CONNECTED"));
     }
 
@@ -365,6 +404,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     match mode {
         Mode::Interactive => run_interactive(socket, state, initial_source, initial_theme).await?,
         Mode::Trace(format) => run_trace(socket, format, locale).await?,
+        Mode::Rest => rest::serve(socket, state).await?,
         Mode::Command(command) => run_one_shot(socket, state, command, locale).await?,
     }
     Ok(())
@@ -464,7 +504,7 @@ fn format_binary_frame(bytes: &[u8]) -> String {
 fn required_initial_volume(mode: Mode, initial_source: OutputSource) -> Option<OutputSource> {
     match mode {
         Mode::Interactive => Some(initial_source),
-        Mode::Trace(_) => None,
+        Mode::Trace(_) | Mode::Rest => None,
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => Some(source),
         Mode::Command(_) => None,
     }
@@ -472,7 +512,7 @@ fn required_initial_volume(mode: Mode, initial_source: OutputSource) -> Option<O
 
 fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
     match mode {
-        Mode::Trace(_) => false,
+        Mode::Trace(_) | Mode::Rest => false,
         Mode::Interactive => {
             state.monitor.muted.is_none()
                 || state.monitor.mono.is_none()
@@ -537,6 +577,7 @@ where
     let action = command.apply(state)?;
     if let Some(action) = action {
         for frame in encode_action(action)? {
+            log::debug!("WS: envoi {action:?} paramètre={:02x?}", &frame[..4]);
             socket.send(Message::Binary(frame.into())).await?;
         }
     }

@@ -4,8 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axum = "0.8"
 crossterm = { version = "0.28.1", features = ["event-stream"] }
 futures-util = "0.3"
+log = "0.4"
 ratatui = "0.28.1"
+serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 tokio-tungstenite = "0.26"
