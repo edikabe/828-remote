@@ -270,7 +270,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         .replace("{SERIAL}", &serial)
                 );
                 println!(
-                    "serve [--no-logs | --log-level off|error|warn|info|debug|trace]: REST API on 127.0.0.1:8280 (POST/PUT /volume/{{monitor|headphones1|headphones2}})"
+                    "serve [--no-logs | --log-level off|error|warn|info|debug|trace]: REST + WebSocket API on 127.0.0.1:8280 (GET /ws, POST/PUT /volume/{{monitor|headphones1|headphones2}})"
                 );
                 return Ok(());
             }
@@ -308,7 +308,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let url = env::var("MOTU_WS_URL").unwrap_or_else(|_| format!("ws://{host}:{port}/{serial}"));
     if matches!(mode, Mode::Rest) {
-        log::info!("WS: connexion CueMix");
+        log::info!("CueMix: connexion");
     } else {
         println!("{}", locale.text("CONNECTING").replace("{URL}", &url));
     }
@@ -320,7 +320,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         connect_async(&url).await?
     };
     if matches!(mode, Mode::Rest) {
-        log::info!("WS: connexion établie");
+        log::info!("CueMix: connexion établie");
     }
     let mut state = ControlState::default();
     if let Some(source) = required_initial_volume(mode, initial_source) {
@@ -577,7 +577,7 @@ where
     let action = command.apply(state)?;
     if let Some(action) = action {
         for frame in encode_action(action)? {
-            log::debug!("WS: envoi {action:?} paramètre={:02x?}", &frame[..4]);
+            log::debug!("CueMix: envoi {action:?} paramètre={:02x?}", &frame[..4]);
             socket.send(Message::Binary(frame.into())).await?;
         }
     }

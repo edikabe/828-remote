@@ -16,3 +16,15 @@ run = "bash scripts/rest-volume.sh once"
 [tasks."rest:loop"]
 description = "Volume en boucle : POST sortie delta répétitions [pause_ms] ou PUT sortie début fin [pause_ms]"
 run = "bash scripts/rest-volume.sh loop"
+
+[tasks."ws:once"]
+description = "Une commande WebSocket : set|adjust sortie dB"
+run = "cargo run --quiet --example ws-volume -- once"
+
+[tasks."ws:loop"]
+description = "WebSocket : set sortie début fin [pause_ms] ou adjust sortie delta répétitions [pause_ms]"
+run = "cargo run --quiet --example ws-volume -- loop"
+
+[tasks."ws:watch"]
+description = "Afficher les volumes reçus sur 10 connexions WebSocket en lecture seule"
+run = "cargo run --quiet --example ws-watch"

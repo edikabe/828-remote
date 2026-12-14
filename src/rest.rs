@@ -13,24 +13,28 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::Response,
-    routing::post,
+    routing::{get, post},
 };
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     time::Duration,
 };
 use tokio_tungstenite::tungstenite::Message;
+
+mod ws;
 
 pub struct ServerLogger;
 
 impl log::Log for ServerLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         // Never print dependency traces (WebSocket URLs, headers, raw frames).
-        matches!(metadata.target(), module_path!() | env!("CARGO_CRATE_NAME"))
-            && metadata.level() <= log::max_level()
+        matches!(
+            metadata.target(),
+            module_path!() | concat!(module_path!(), "::ws") | env!("CARGO_CRATE_NAME")
+        ) && metadata.level() <= log::max_level()
     }
 
     fn log(&self, record: &log::Record<'_>) {
@@ -60,11 +64,7 @@ enum Volume {
     Absolute(i16),
 }
 
-type Request = (
-    OutputSource,
-    Volume,
-    oneshot::Sender<(StatusCode, ResultBody)>,
-);
+type Request = (OutputSource, Volume, oneshot::Sender<Reply>);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn safe_headers(headers: &HeaderMap) -> bool {
@@ -77,24 +77,30 @@ fn safe_headers(headers: &HeaderMap) -> bool {
 }
 
 async fn guard(request: HttpRequest, next: Next) -> Result<Response, StatusCode> {
+    let api = if matches!(request.uri().path(), "/ws" | "/ws/watch") {
+        "WS client"
+    } else {
+        "REST"
+    };
     let method = match *request.method() {
+        Method::GET => "GET",
         Method::POST => "POST",
         Method::PUT => "PUT",
         _ => "autre",
     };
-    log::debug!("REST: requête {method}");
+    log::debug!("{api}: requête {method}");
     if !safe_headers(request.headers()) {
-        log::warn!("REST: réponse 403");
+        log::warn!("{api}: réponse 403");
         return Err(StatusCode::FORBIDDEN);
     }
     let response = next.run(request).await;
     let status = response.status();
     if status.is_server_error() {
-        log::error!("REST: réponse {status}");
+        log::error!("{api}: réponse {status}");
     } else if status.is_client_error() {
-        log::warn!("REST: réponse {status}");
+        log::warn!("{api}: réponse {status}");
     } else {
-        log::debug!("REST: réponse {status}");
+        log::debug!("{api}: réponse {status}");
     }
     Ok(response)
 }
@@ -174,45 +180,63 @@ async fn adjust(
     State(tx): State<mpsc::Sender<Request>>,
     Json(body): Json<Adjustment>,
 ) -> (StatusCode, Json<ResultBody>) {
-    let source = match output.as_str() {
+    let action = if method == Method::PUT {
+        Action::Set
+    } else {
+        Action::Adjust
+    };
+    let (status, body) = resolve(enqueue(&tx, &output, action, body.db).await).await;
+    (status, Json(body))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(field_identifier, rename_all = "lowercase")]
+enum Action {
+    Set,
+    Adjust,
+}
+
+type Reply = (StatusCode, ResultBody);
+type Pending = Result<oneshot::Receiver<Reply>, Reply>;
+
+fn failure(status: StatusCode, message: &'static str) -> Reply {
+    (
+        status,
+        ResultBody {
+            status: message,
+            trim: None,
+        },
+    )
+}
+
+async fn enqueue(tx: &mpsc::Sender<Request>, output: &str, action: Action, db: i16) -> Pending {
+    let source = match output {
         "monitor" => OutputSource::Monitor,
         "headphones1" => OutputSource::Headphones1,
         "headphones2" => OutputSource::Headphones2,
-        _ => {
-            log::debug!("REST: sortie inconnue");
-            return response(StatusCode::NOT_FOUND, "unknown_output", None);
-        }
+        _ => return Err(failure(StatusCode::NOT_FOUND, "unknown_output")),
     };
-    let db = body.db;
-    log::debug!("REST: {method} {source:?} db={db}");
+    log::debug!("API: {action:?} {source:?} db={db}");
     let max = i16::from(MAX_OUTPUT_TRIM);
-    let volume = match method {
-        Method::POST if db != 0 && (-max..=max).contains(&db) => Volume::Relative(db),
-        Method::PUT if (-max..=0).contains(&db) => Volume::Absolute(db),
-        _ => return response(StatusCode::BAD_REQUEST, "invalid_db", None),
+    let volume = match action {
+        Action::Adjust if db != 0 && (-max..=max).contains(&db) => Volume::Relative(db),
+        Action::Set if (-max..=0).contains(&db) => Volume::Absolute(db),
+        _ => return Err(failure(StatusCode::BAD_REQUEST, "invalid_db")),
     };
     let (reply, rx) = oneshot::channel();
-    if tx.send((source, volume, reply)).await.is_err() {
-        return response(StatusCode::SERVICE_UNAVAILABLE, "disconnected", None);
-    }
-    match rx.await {
-        Ok((status, body)) => (status, Json(body)),
-        Err(_) => response(StatusCode::SERVICE_UNAVAILABLE, "disconnected", None),
-    }
+    tx.send((source, volume, reply))
+        .await
+        .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "disconnected"))?;
+    Ok(rx)
 }
 
-fn response(
-    status: StatusCode,
-    message: &'static str,
-    trim: Option<u8>,
-) -> (StatusCode, Json<ResultBody>) {
-    (
-        status,
-        Json(ResultBody {
-            status: message,
-            trim,
-        }),
-    )
+async fn resolve(pending: Pending) -> Reply {
+    match pending {
+        Ok(rx) => rx
+            .await
+            .unwrap_or_else(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "disconnected")),
+        Err(reply) => reply,
+    }
 }
 
 async fn execute<S>(
@@ -271,7 +295,7 @@ where
             ))
         }
         result => {
-            log::error!("WS: écriture échouée ou délai dépassé");
+            log::error!("CueMix: écriture échouée ou délai dépassé");
             state.output_mut(source).trim = None;
             if index(source) > 0 {
                 tracking.channels[index(source) - 1] = [None; 2];
@@ -296,13 +320,13 @@ where
     S::Error: Error + 'static,
 {
     if reply.is_closed() {
-        log::debug!("REST: {source:?} {volume:?} annulé avant traitement");
+        log::debug!("CueMix: {source:?} {volume:?} annulé avant traitement");
         return Ok(());
     }
     match execute(socket, state, tracking, source, volume).await {
         Ok(result) => {
             log::debug!(
-                "REST: résultat {source:?} {volume:?} status={} trim={:?}",
+                "CueMix: résultat {source:?} {volume:?} status={} trim={:?}",
                 result.1.status,
                 result.1.trim
             );
@@ -310,7 +334,7 @@ where
             Ok(())
         }
         Err(_) => {
-            log::error!("REST: résultat {source:?} {volume:?} status=write_failed");
+            log::error!("CueMix: résultat {source:?} {volume:?} status=write_failed");
             let _ = reply.send((
                 StatusCode::SERVICE_UNAVAILABLE,
                 ResultBody {
@@ -339,7 +363,7 @@ fn latest_target(
                 *deferred = Some(next);
                 break;
             }
-            log::debug!("REST: {:?} {:?} status=superseded", current.0, current.1);
+            log::debug!("CueMix: {:?} {:?} status=superseded", current.0, current.1);
             let _ = current.2.send((
                 StatusCode::OK,
                 ResultBody {
@@ -378,6 +402,15 @@ where
     }
 }
 
+fn router(tx: mpsc::Sender<Request>, volumes: watch::Receiver<ws::Volumes>) -> Router {
+    Router::new()
+        .route("/volume/{output}", post(adjust).put(adjust))
+        .route("/ws", get(ws::upgrade))
+        .route("/ws/watch", get(ws::observe).with_state(volumes))
+        .layer(middleware::from_fn(guard))
+        .with_state(tx)
+}
+
 pub async fn serve<S>(mut socket: S, mut state: ControlState) -> Result<(), Box<dyn Error>>
 where
     S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
@@ -389,12 +422,10 @@ where
     state.headphones2.trim = None;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8280").await?;
     let (tx, mut rx) = mpsc::channel::<Request>(32);
-    let app = Router::new()
-        .route("/volume/{output}", post(adjust).put(adjust))
-        .layer(middleware::from_fn(guard))
-        .with_state(tx);
+    let (updates, volumes) = watch::channel(ws::Volumes::from(&state));
+    let app = router(tx, volumes);
     let mut tracking = Tracking::default();
-    log::info!("REST: http://127.0.0.1:8280");
+    log::info!("API: http://127.0.0.1:8280 + ws://127.0.0.1:8280/ws");
     let server = async { axum::serve(listener, app).await };
     tokio::pin!(server);
     let mut deferred = None;
@@ -403,36 +434,37 @@ where
             result = &mut server => return result.map_err(Into::into),
             input = next_input(&mut socket, &mut rx, &mut deferred) => match input {
                 Input::Request(Some(request)) => process_request(&mut socket, &mut state, &mut tracking, request).await?,
-                Input::Request(None) => return Err("REST request queue closed".into()),
+                Input::Request(None) => return Err("API request queue closed".into()),
                 Input::Device(Some(Ok(Message::Binary(data)))) => {
                     if let Some(event) = decode_event(&data) {
-                        log::debug!("WS: réception {event:?}");
+                        log::debug!("CueMix: réception {event:?}");
                     } else {
-                        log::trace!("WS: réception binaire inconnue longueur={}", data.len());
+                        log::trace!("CueMix: réception binaire inconnue longueur={}", data.len());
                     }
                     tracking.event(&mut state, &data);
                 },
                 Input::Device(Some(Ok(Message::Ping(data)))) => {
-                    log::trace!("WS: réception Ping longueur={}", data.len());
-                    log::trace!("WS: envoi Pong longueur={}", data.len());
+                    log::trace!("CueMix: réception Ping longueur={}", data.len());
+                    log::trace!("CueMix: envoi Pong longueur={}", data.len());
                     if !matches!(tokio::time::timeout(WRITE_TIMEOUT, socket.send(Message::Pong(data))).await, Ok(Ok(()))) {
-                        log::error!("WS: échec ou délai dépassé pour Pong");
+                        log::error!("CueMix: échec ou délai dépassé pour Pong");
                         return Err("CueMix Pong failed".into());
                     }
                 },
-                Input::Device(Some(Ok(Message::Pong(data)))) => log::trace!("WS: réception Pong longueur={}", data.len()),
-                Input::Device(Some(Ok(Message::Text(data)))) => log::trace!("WS: réception texte longueur={}", data.len()),
+                Input::Device(Some(Ok(Message::Pong(data)))) => log::trace!("CueMix: réception Pong longueur={}", data.len()),
+                Input::Device(Some(Ok(Message::Text(data)))) => log::trace!("CueMix: réception texte longueur={}", data.len()),
                 Input::Device(Some(Ok(Message::Close(_))) | None) => {
-                    log::error!("WS: connexion fermée");
+                    log::error!("CueMix: connexion fermée");
                     return Err("CueMix disconnected".into());
                 },
                 Input::Device(Some(Err(_))) => {
-                    log::error!("WS: erreur de réception");
+                    log::error!("CueMix: erreur de réception");
                     return Err("CueMix receive failed".into());
                 },
-                Input::Device(Some(Ok(Message::Frame(_)))) => log::trace!("WS: réception trame inconnue"),
+                Input::Device(Some(Ok(Message::Frame(_)))) => log::trace!("CueMix: réception trame inconnue"),
             }
         }
+        updates.send_if_modified(|published| published.update(&state));
     }
 }
 

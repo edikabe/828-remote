@@ -38,7 +38,7 @@ In the panel picker, press Space to toggle outputs, Enter to save the selection,
 
 Press `t` to open the color-theme picker. Use ↑/↓ to preview MOTU Midnight, Dracula, Nord, Gruvbox Dark, and Tokyo Night on the full interface; Enter saves the selection as `theme = "nord"` in `~/.config/remote-828.toml`, while Esc cancels.
 
-## Serveur REST local (optionnel)
+## Serveur REST et WebSocket local (optionnel)
 
 Lancez CueMix, puis `cargo run -- serve` (les options de connexion CueMix habituelles restent disponibles). Ce mode écoute uniquement sur `127.0.0.1:8280`, sans authentification : ne l’exposez pas au réseau et ne l’utilisez que sur une machine de confiance. Arrêtez-le avec Ctrl-C. Le mode interactif reste le comportement par défaut.
 
@@ -66,6 +66,39 @@ Pour chaque casque, les deux canaux doivent d’abord avoir chacun une valeur co
 
 Le serveur refuse tout en-tête `Origin` et exige `Host: localhost:8280` ou `Host: 127.0.0.1:8280` (403 sinon). Réponses possibles aussi : 400 pour une valeur invalide, 404 pour une sortie inconnue, 503 en cas d’indisponibilité.
 
+### Piloter le volume par WebSocket
+
+Le même processus `serve` accepte aussi `ws://127.0.0.1:8280/ws`. Une connexion cliente suffit pour les trois sorties. REST et WebSocket partagent la file de commandes, l’estimation du volume et la connexion vers CueMix. Les restrictions `Host` et `Origin` restent en vigueur : utilisez un client natif sans en-tête `Origin`, pas une page web.
+
+Envoyez un objet JSON par message texte. Choisissez un `id` entier non négatif distinct par commande en attente. Il permet de reconnaître la réponse du serveur, pas de corréler une écriture avec un événement matériel.
+
+```json
+{"id":1,"action":"set","output":"headphones2","db":-60}
+```
+
+Exemple de réponse :
+
+```json
+{"id":1,"status":"sent","trim":60}
+```
+
+- `set` correspond au `PUT` absolu (-100 à 0 dB). Les cibles consécutives pour la même sortie déjà en file peuvent être remplacées par la dernière (`superseded`).
+- `adjust` correspond au `POST` relatif (-100 à 100 dB, sauf 0). Par exemple, `{"id":2,"action":"adjust","output":"headphones2","db":-1}` baisse le volume de 1 dB. Ne rejouez pas automatiquement une variation après une perte de connexion : elle a peut-être déjà été appliquée.
+
+Le serveur traite jusqu’à 32 demandes en vol par connexion et répond dans l’ordre des messages. Taille maximale : 4 Kio par message. Un message binaire ou un JSON non conforme reçoit `{"id":null,"status":"invalid_payload","trim":null}`. Une sortie inconnue (`unknown_output`), une valeur hors plage (`invalid_db`) ou un état inconnu (`unknown_volume`) conservent l’`id` de la demande valide.
+
+Les réponses sur `/ws` sont destinées au demandeur. Une réponse `sent` ne confirme pas le volume matériel.
+
+### Observer les volumes sur dix connexions
+
+Avec le serveur lancé, exécutez `mise run ws:watch` dans un autre terminal. Le client ouvre dix connexions en lecture seule à `ws://127.0.0.1:8280/ws/watch`. Il affiche une ligne par message, sans modifier le volume. Changez un réglage dans CueMix ou via REST ou WebSocket. Arrêtez le client avec Ctrl-C.
+
+```text
+[WS 01] {"monitor":-42,"headphones1":null,"headphones2":-61}
+```
+
+Chaque connexion reçoit immédiatement les trois volumes en dB, puis les changements des valeurs publiées. Une sortie reste à `null` jusqu’à sa première valeur cohérente. Si ses canaux divergent ensuite, `/ws/watch` conserve la dernière valeur cohérente sans bloquer les autres sorties. Cette valeur peut donc devenir obsolète ; le serveur refuse toujours les commandes sur cette sortie tant que les canaux divergent. Après une commande, la valeur est estimée. En rafale, un observateur lent peut manquer des valeurs intermédiaires. Les dix connexions partagent toujours la seule connexion du serveur à CueMix.
+
 ### Journaux du serveur
 
 ```sh
@@ -73,12 +106,12 @@ mise run control -- serve --no-logs
 mise run control -- serve --log-level debug
 ```
 
-Les journaux `REST` et `WS` vont sur la sortie d’erreur. Chaque niveau inclut les précédents :
+Les journaux `REST`, `WS client`, `API` et `CueMix` vont sur la sortie d’erreur. Chaque niveau inclut les précédents :
 
 - `off` (ou `--no-logs`) : aucun journal. Une erreur fatale reste affichée si le programme s’arrête.
 - `error` : erreurs de communication et réponses HTTP 5xx.
 - `warn` : requêtes refusées (HTTP 4xx).
-- `info` (par défaut) : connexion CueMix et adresse d’écoute REST.
+- `info` (par défaut) : connexion CueMix et adresses d’écoute REST et WebSocket.
 - `debug` : requêtes, sorties, valeurs, résultats, événements CueMix décodés et écritures.
 - `trace` : Ping/Pong et trames non décodées, sans leur contenu.
 
@@ -96,6 +129,18 @@ mise run rest:loop PUT headphones2 -60 -65 20 # -60, -61, …, -65 dB, pause de 
 ```
 
 La boucle `POST` accepte 1 à 100 répétitions. La boucle `PUT` avance de 1 dB dans un sens ou l’autre, bornes incluses. La pause finale en argument est facultative (0 à 60000 ms, 0 par défaut). Chaque appel attend la réponse précédente et la boucle s’arrête à la première erreur. Pour simuler des consignes déjà en file sans toucher au matériel : `cargo test pot_burst -- --nocapture`.
+
+Pour tester WebSocket, chaque tâche ouvre une seule connexion. Vérifiez le niveau de départ avant un `set` : la première cible peut augmenter le volume.
+
+```sh
+mise run ws:once adjust headphones2 -1
+mise run ws:once set headphones2 -60
+mise run ws:loop adjust headphones2 -1 5 100
+mise run ws:loop set headphones2 -60 -65 20
+mise run ws:loop set headphones2 -60 -65
+```
+
+La dernière commande envoie les six cibles sans attendre les réponses, puis les lit par `id`. Le nombre de cibles effectivement regroupées dépend de la vitesse de traitement. Avec une pause positive (en ms), ou pour `adjust`, le client attend chaque réponse avant de continuer. Une erreur n’annule pas les commandes déjà envoyées.
 
 ## Live protocol trace
 
