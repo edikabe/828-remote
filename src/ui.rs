@@ -39,7 +39,6 @@ pub fn draw(
     frame: &mut Frame<'_>,
     source: OutputSource,
     state: &OutputState,
-    db: Option<i16>,
     notice: Option<&str>,
     locale: Locale,
     theme: Theme,
@@ -90,7 +89,13 @@ pub fn draw(
         ])
         .areas(app_area);
 
-    draw_header(frame, header, source, db, locale, colors);
+    draw_header(
+        frame,
+        header,
+        source,
+        state.trim.map(|trim| -i16::from(trim)),
+        colors,
+    );
     if wide {
         draw_wide_body(frame, body, source, state, locale, colors);
     } else {
@@ -221,11 +226,9 @@ fn draw_header(
     area: Rect,
     source: OutputSource,
     db: Option<i16>,
-    locale: Locale,
     colors: Palette,
 ) {
-    let db_label = format_db_label(source, db);
-    let title = Line::from(vec![
+    let mut spans = vec![
         Span::styled("←  ", Style::default().fg(colors.accent)),
         Span::styled(
             source.label(),
@@ -233,17 +236,17 @@ fn draw_header(
                 .fg(colors.text)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            format!("  →   {}   ", tr(locale, "VOLUME")),
-            Style::default().fg(colors.muted_text),
-        ),
-        Span::styled(
-            db_label,
+        Span::styled("  →", Style::default().fg(colors.accent)),
+    ];
+    if frame.area().height < 18 {
+        spans.push(Span::styled(
+            format!("   {}", format_db_label(source, db)),
             Style::default()
                 .fg(colors.green)
                 .add_modifier(Modifier::BOLD),
-        ),
-    ]);
+        ));
+    }
+    let title = Line::from(spans);
     frame.render_widget(
         Paragraph::new(title)
             .alignment(Alignment::Center)
@@ -392,7 +395,10 @@ fn draw_front_display(
         .direction(LayoutDirection::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .areas(inner);
-    draw_carousel_heading(frame, title, source, colors);
+    draw_carousel_heading(frame, title, locale, colors);
+    if display_content.height < 4 {
+        return;
+    }
     // shortcut: hide the vertical meter below 36 display columns or 6 rows, when the pair no longer fits
     let (gauge, meter_area) = if inner.width >= 36 && display_content.height >= 6 {
         let [gauge, meter] = Layout::default()
@@ -588,12 +594,12 @@ fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
     trim.map(|value| 1.0 - f64::from(value) / 100.0)
 }
 
-fn draw_carousel_heading(frame: &mut Frame<'_>, area: Rect, source: OutputSource, colors: Palette) {
+fn draw_carousel_heading(frame: &mut Frame<'_>, area: Rect, locale: Locale, colors: Palette) {
     let [output, meter] = Layout::default()
         .direction(LayoutDirection::Horizontal)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .areas(area);
-    for (area, label) in [(output, source.label()), (meter, "VU")] {
+    for (area, label) in [(output, tr(locale, "VOLUME")), (meter, "VU")] {
         frame.render_widget(
             Paragraph::new(label)
                 .alignment(Alignment::Center)
@@ -912,17 +918,7 @@ mod tests {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    source,
-                    &state,
-                    state.trim.map(|trim| -(trim as i16)),
-                    None,
-                    Locale::Fr,
-                    Theme::default(),
-                )
-            })
+            .draw(|frame| draw(frame, source, &state, None, Locale::Fr, Theme::default()))
             .expect("test frame should render");
         terminal.backend().buffer().clone()
     }
@@ -951,7 +947,6 @@ mod tests {
                         frame,
                         OutputSource::Headphones1,
                         &OutputState::default(),
-                        None,
                         None,
                         locale,
                         Theme::default(),
@@ -1018,7 +1013,6 @@ mod tests {
                     frame,
                     OutputSource::Monitor,
                     &OutputState::default(),
-                    None,
                     None,
                     Locale::Fr,
                     preview,
@@ -1116,7 +1110,6 @@ mod tests {
                     frame,
                     OutputSource::Monitor,
                     &state,
-                    Some(-59),
                     None,
                     Locale::Fr,
                     Theme::default(),
@@ -1247,6 +1240,8 @@ mod tests {
             );
         }
         assert!(quiet.contains("-100 dB"));
+        assert_eq!(quiet.matches("HEADPHONES #1").count(), 1);
+        assert_eq!(quiet.matches("-100 dB").count(), 1);
         assert!(unknown.contains("— dB"));
         assert_eq!(volume_arc_progress(Some(0)), Some(1.0));
         assert_eq!(volume_arc_progress(Some(100)), Some(0.0));
@@ -1335,7 +1330,7 @@ mod tests {
         };
         let text = rendered_text(90, 16, OutputSource::Monitor, state);
         assert!(text.contains("MONITOR"));
-        assert!(text.contains("-20 dB"));
+        assert!(text.contains("-20 dB"), "rendered output: {text:?}");
         assert!(text.contains("MUET"));
     }
 

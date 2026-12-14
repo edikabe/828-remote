@@ -1142,9 +1142,8 @@ fn draw_tui(
 ) -> Result<(), Box<dyn Error>> {
     let theme = theme_preview.unwrap_or(theme);
     let output = state.output(source);
-    let db = output.trim.map(trim_to_db);
     terminal.draw(|frame| {
-        ui::draw(frame, source, output, db, notice, Locale::current(), theme);
+        ui::draw(frame, source, output, notice, Locale::current(), theme);
         if let Some((true, highlighted, enabled)) = picker {
             ui::draw_source_picker(frame, highlighted, enabled, Locale::current(), theme);
         }
