@@ -265,7 +265,7 @@ fn draw_wide_body(
         .constraints([
             Constraint::Length(18),
             Constraint::Min(34),
-            Constraint::Length(18),
+            Constraint::Length(if source.supports_mono() { 18 } else { 0 }),
         ])
         .areas(area);
 
@@ -286,14 +286,16 @@ fn draw_wide_body(
         locale,
         colors,
     );
-    draw_switch(
-        frame,
-        mono,
-        SwitchKind::Mono,
-        switch_value(state.mono, !source.supports_mono()),
-        locale,
-        colors,
-    );
+    if source.supports_mono() {
+        draw_switch(
+            frame,
+            mono,
+            SwitchKind::Mono,
+            switch_value(state.mono, false),
+            locale,
+            colors,
+        );
+    }
 }
 
 fn draw_narrow_body(
@@ -325,7 +327,18 @@ fn draw_narrow_body(
     );
     let [mute, mono] = Layout::default()
         .direction(LayoutDirection::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .constraints([
+            if source.supports_mono() {
+                Constraint::Percentage(50)
+            } else {
+                Constraint::Percentage(100)
+            },
+            if source.supports_mono() {
+                Constraint::Percentage(50)
+            } else {
+                Constraint::Length(0)
+            },
+        ])
         .areas(switches);
     draw_switch(
         frame,
@@ -335,14 +348,16 @@ fn draw_narrow_body(
         locale,
         colors,
     );
-    draw_switch(
-        frame,
-        mono,
-        SwitchKind::Mono,
-        switch_value(state.mono, !source.supports_mono()),
-        locale,
-        colors,
-    );
+    if source.supports_mono() {
+        draw_switch(
+            frame,
+            mono,
+            SwitchKind::Mono,
+            switch_value(state.mono, false),
+            locale,
+            colors,
+        );
+    }
 }
 
 fn switch_value(value: Option<bool>, unavailable: bool) -> SwitchValue {
@@ -373,40 +388,20 @@ fn draw_front_display(
         return;
     }
 
-    let [tabs, display_content] = Layout::default()
+    let [title, display_content] = Layout::default()
         .direction(LayoutDirection::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .areas(inner);
-    let tab_areas = draw_display_tabs(frame, tabs, source, locale, colors);
-    // shortcut: hide the vertical meter below 48 display columns or 8 rows; use compact bars if small terminals need them
-    let meter_area = if inner.width >= 48 && display_content.height >= 8 {
-        let left = tab_areas[1];
-        let right = tab_areas[2];
-        let area = Rect::new(
-            left.x,
-            display_content.y,
-            left.width + right.width,
-            display_content.height,
-        );
-        frame.render_widget(
-            Paragraph::new("VU")
-                .alignment(Alignment::Center)
-                .style(Style::default().bg(colors.display_background)),
-            Rect::new(area.x, tabs.y, area.width, tabs.height),
-        );
-        Some(area)
+    draw_carousel_heading(frame, title, source, colors);
+    // shortcut: hide the vertical meter below 36 display columns or 6 rows, when the pair no longer fits
+    let (gauge, meter_area) = if inner.width >= 36 && display_content.height >= 6 {
+        let [gauge, meter] = Layout::default()
+            .direction(LayoutDirection::Horizontal)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .areas(display_content);
+        (gauge, Some(meter))
     } else {
-        None
-    };
-    let selected_tab = match source {
-        OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
-        OutputSource::Monitor => 3,
-    };
-    let gauge = if inner.width >= 48 {
-        let tab = tab_areas[selected_tab];
-        Rect::new(tab.x, display_content.y, tab.width, display_content.height)
-    } else {
-        display_content
+        (display_content, None)
     };
 
     let drawable_width = f64::from(gauge.width.max(1));
@@ -486,7 +481,7 @@ fn draw_front_display(
 }
 
 fn draw_vertical_meter(frame: &mut Frame<'_>, area: Rect, meter: Option<[u8; 2]>, colors: Palette) {
-    if area.width < 18 || area.height < 8 {
+    if area.width < 18 || area.height < 6 {
         return;
     }
     let track_height = usize::from(area.height - 1);
@@ -593,50 +588,19 @@ fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
     trim.map(|value| 1.0 - f64::from(value) / 100.0)
 }
 
-fn draw_display_tabs(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    source: OutputSource,
-    locale: Locale,
-    colors: Palette,
-) -> [Rect; 4] {
-    let selected = match source {
-        OutputSource::Monitor => 3,
-        OutputSource::Headphones1 | OutputSource::Headphones2 => 0,
-    };
-    let tabs: [Rect; 4] = Layout::default()
+fn draw_carousel_heading(frame: &mut Frame<'_>, area: Rect, source: OutputSource, colors: Palette) {
+    let [output, meter] = Layout::default()
         .direction(LayoutDirection::Horizontal)
-        .constraints([
-            Constraint::Percentage(25),
-            Constraint::Percentage(25),
-            Constraint::Percentage(25),
-            Constraint::Percentage(25),
-        ])
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .areas(area);
-    for (index, (tab_area, label)) in tabs
-        .iter()
-        .zip([tr(locale, "CASQUES"), "", "", "MONITOR"])
-        .enumerate()
-    {
-        let active = index == selected;
+    for (area, label) in [(output, source.label()), (meter, "VU")] {
         frame.render_widget(
-            Paragraph::new(label).alignment(Alignment::Center).style(
-                Style::default()
-                    .fg(if active {
-                        colors.text
-                    } else {
-                        colors.muted_text
-                    })
-                    .bg(if active {
-                        colors.selected_tab
-                    } else {
-                        colors.display_background
-                    }),
-            ),
-            *tab_area,
+            Paragraph::new(label)
+                .alignment(Alignment::Center)
+                .style(Style::default().fg(colors.text).bg(colors.selected_tab)),
+            area,
         );
     }
-    tabs
 }
 
 fn display_channel_label(source: OutputSource) -> &'static str {
@@ -851,11 +815,7 @@ fn draw_too_small(
     } else {
         tr(locale, "N/D")
     };
-    let mono = if source.supports_mono() {
-        switch_label(state.mono, locale)
-    } else {
-        tr(locale, "N/D")
-    };
+    let mono = switch_label(state.mono, locale);
     let db_label = format_db_label(source, db);
     let help_or_notice = match notice {
         Some(message) => Line::from(Span::styled(
@@ -884,7 +844,7 @@ fn draw_too_small(
             Style::default().fg(colors.muted_text),
         )),
     };
-    let lines = vec![
+    let mut lines = vec![
         Line::from(vec![
             Span::styled(source.label(), Style::default().fg(colors.text)),
             Span::raw("  "),
@@ -895,9 +855,12 @@ fn draw_too_small(
                     .add_modifier(Modifier::BOLD),
             ),
         ]),
-        Line::from(format!("{} {mute}   MONO {mono}", tr(locale, "MUET"))),
-        help_or_notice,
+        Line::from(format!("{} {mute}", tr(locale, "MUET"))),
     ];
+    if source.supports_mono() {
+        lines.push(Line::from(format!("{} {mono}", tr(locale, "MONO"))));
+    }
+    lines.push(help_or_notice);
     frame.render_widget(
         Paragraph::new(lines)
             .alignment(Alignment::Center)
@@ -1007,7 +970,8 @@ mod tests {
                 "missing {mute_label} for {locale:?}"
             );
             assert!(text.contains("HEADPHONES #1"));
-            assert!(text.contains("MONITOR"));
+            assert!(!text.contains("MONITOR"));
+            assert!(text.contains("VU"));
             assert!(
                 !text.to_lowercase().contains("o mono"),
                 "unsupported mono command shown for {locale:?}"
@@ -1192,8 +1156,9 @@ mod tests {
         assert!(text.contains("OUI"));
         assert!(text.contains("STÉRÉO"));
         assert!(text.contains("ÉCRAN 828"));
-        assert!(text.contains("CASQUES"));
+        assert!(!text.contains("CASQUES"));
         assert!(text.contains("MONITOR"));
+        assert!(text.contains("VU"));
         assert!(text.contains("1-2"));
     }
 
@@ -1209,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn front_panel_displays_a_vertical_stereo_meter_between_the_outputs() {
+    fn carousel_page_shows_a_vertical_stereo_meter_beside_the_volume_gauge() {
         let state = OutputState {
             meter: Some([64, 128]),
             ..OutputState::default()
@@ -1249,6 +1214,21 @@ mod tests {
     }
 
     #[test]
+    fn vertical_meter_remains_visible_in_the_shorter_panel_layout() {
+        let text = rendered_text(
+            70,
+            24,
+            OutputSource::Monitor,
+            OutputState {
+                meter: Some([64, 128]),
+                ..OutputState::default()
+            },
+        );
+        assert!(text.contains("VU"));
+        assert!(text.contains("  dB  L"));
+    }
+
+    #[test]
     fn front_panel_display_uses_the_cyan_arc_db_gauge() {
         let state = |trim| OutputState {
             trim: Some(trim),
@@ -1260,7 +1240,7 @@ mod tests {
         let quiet = rendered_text(100, 30, OutputSource::Headphones1, state(100));
         let unknown = rendered_text(100, 30, OutputSource::Monitor, OutputState::default());
 
-        for label in ["ÉCRAN 828", "CASQUES", "VU", "MONITOR", "0 dB", "1-2"] {
+        for label in ["ÉCRAN 828", "VU", "MONITOR", "0 dB", "1-2"] {
             assert!(
                 loud.contains(label),
                 "missing front-display element: {label}"
@@ -1271,7 +1251,7 @@ mod tests {
         assert_eq!(volume_arc_progress(Some(0)), Some(1.0));
         assert_eq!(volume_arc_progress(Some(100)), Some(0.0));
         assert_eq!(volume_arc_progress(None), None);
-        assert!(quiet.contains("N/D"));
+        assert!(!quiet.contains("MONO"));
         assert!(quiet.contains("1"));
         let cyan = Theme::default().palette().accent;
         let full_arc = rendered_buffer(100, 30, OutputSource::Monitor, state(0));
@@ -1287,7 +1267,7 @@ mod tests {
     }
 
     #[test]
-    fn headphones_panel_scopes_state_and_marks_mono_unavailable() {
+    fn headphones_panel_hides_unsupported_mono_control() {
         let state = OutputState {
             trim: Some(32),
             muted: Some(false),
@@ -1297,16 +1277,16 @@ mod tests {
         let text = rendered_text(56, 20, OutputSource::Headphones1, state);
         assert!(text.contains("HEADPHONES #1"));
         assert!(text.contains("~-32 dB"));
+        assert!(text.contains("VU"));
+        assert!(text.contains("  dB  L"));
         assert!(text.contains("MUET"));
         assert!(text.contains("NON"));
-        assert!(text.contains("N/D"));
-        assert!(text.contains("MONO"));
-        assert!(text.contains("N/D"));
-        assert!(!text.contains("MONO ?"));
+        assert!(!text.contains("MONO"));
+        assert!(!text.contains("N/D"));
     }
 
     #[test]
-    fn headphones_two_panel_scopes_state_and_marks_mono_unavailable() {
+    fn headphones_two_panel_hides_unsupported_mono_control() {
         let state = OutputState {
             trim: Some(28),
             muted: Some(true),
@@ -1318,17 +1298,17 @@ mod tests {
         assert!(text.contains("~-28 dB"));
         assert!(text.contains("MUET"));
         assert!(text.contains("OUI"));
-        assert!(text.contains("N/D"));
-        assert!(text.contains("MONO"));
+        assert!(!text.contains("MONO"));
+        assert!(!text.contains("N/D"));
         assert!(text.contains("2"));
-        assert!(!text.contains("MONO ?"));
     }
 
     #[test]
     fn unknown_headphones_trim_shows_pending_state() {
         let text = rendered_text(56, 20, OutputSource::Headphones1, OutputState::default());
         assert!(text.contains("— dB"));
-        assert!(text.contains("CASQUES"));
+        assert!(text.contains("HEADPHONES #1"));
+        assert!(!text.contains("CASQUES"));
         assert!(text.contains("1"));
         assert!(text.contains("MUET"));
         assert!(text.contains("?"));
@@ -1341,8 +1321,8 @@ mod tests {
         assert!(text.contains("— dB"));
         assert!(text.contains("MUET"));
         assert!(text.contains("?"));
-        assert!(text.contains("MONO"));
-        assert!(text.contains("N/D"));
+        assert!(!text.contains("MONO"));
+        assert!(!text.contains("N/D"));
     }
 
     #[test]
@@ -1366,6 +1346,6 @@ mod tests {
         assert!(text.contains("HEADPHONES #1"));
         assert!(text.contains("— dB"));
         assert!(text.contains("MUET ?"));
-        assert!(text.contains("MONO N/D"));
+        assert!(!text.contains("MONO"));
     }
 }
