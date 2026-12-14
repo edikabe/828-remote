@@ -24,7 +24,7 @@ El usuario confirmó el ID MONITOR MONO `139a0000`. Su efecto en el hardware, la
 
 Define operaciones independientes del transporte, por ejemplo: seleccionar una salida, ajustar su nivel y mute, alternar MONITOR entre mono y estéreo y consultar el estado de cada salida. Esta capa gestiona límites, semántica y conversiones de unidades.
 
-La relación `dB = -trim` se confirmó empíricamente solo para MONITOR; su aplicación a las salidas de auriculares es provisional hasta validarla en el hardware, y la interfaz antepone `~` a esos valores en dB. No es una regla oficial de MOTU. Los estados desconocidos deben seguir siendo desconocidos: no se debe inventar un estado para alternar Mute o MONO.
+La relación `dB = -trim` se confirmó empíricamente solo para MONITOR; su aplicación a las salidas de auriculares es provisional hasta validarla en el hardware. No es una regla oficial de MOTU. Los estados desconocidos deben seguir siendo desconocidos: no se debe inventar un estado para alternar Mute o MONO.
 
 ### 3. Adaptador de CueMix 5 (existente, por aislar)
 

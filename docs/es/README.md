@@ -21,7 +21,7 @@ El programa **828-remote** se conecta al WebSocket de CueMix 5. El paquete Cargo
 
 Pulsa `t` para abrir el selector de temas. ↑/↓ permite previsualizar MOTU Midnight, Dracula, Nord, Gruvbox Dark y Tokyo Night en toda la interfaz; Intro guarda la selección (`theme = "nord"`) en `~/.config/remote-828.toml`, y Esc cancela.
 
-El usuario confirmó empíricamente la correspondencia `dB = -trim` para MONITOR. Las lecturas de auriculares la usan provisionalmente y anteponen `~` a los valores en dB: el usuario confirmó los ID trim HP1 `1388000f`/`1388000b` y HP2 `1388000d`/`13880009`, así como la escritura de ambos parámetros para cada salida. La conversión a dB de auriculares sigue siendo provisional.
+El usuario confirmó empíricamente la correspondencia `dB = -trim` para MONITOR. El usuario confirmó los ID trim HP1 `1388000f`/`1388000b` y HP2 `1388000d`/`13880009`, así como la escritura de ambos parámetros para cada salida. La conversión a dB de auriculares sigue siendo provisional.
 
 ```sh
 mise install

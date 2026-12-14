@@ -21,7 +21,7 @@ Das Programm **828-remote** verbindet sich mit dem WebSocket von CueMix 5. Das C
 
 Mit `t` öffnet sich die Farbauswahl. ↑/↓ zeigt MOTU Midnight, Dracula, Nord, Gruvbox Dark und Tokyo Night in der gesamten Oberfläche als Vorschau; Enter speichert die Auswahl (`theme = "nord"`) in `~/.config/remote-828.toml`, Esc bricht ab.
 
-Der Benutzer hat die Zuordnung `dB = -trim` für MONITOR empirisch bestätigt. Die Kopfhöreranzeigen verwenden sie vorläufig und kennzeichnen dB-Werte mit vorangestelltem `~`: Der Benutzer hat die HP1-Trim-IDs `1388000f`/`1388000b` und HP2-IDs `1388000d`/`13880009` sowie das Schreiben beider Parameter für jeden Ausgang bestätigt. Die dB-Zuordnung für Kopfhörer bleibt vorläufig.
+Der Benutzer hat die Zuordnung `dB = -trim` für MONITOR empirisch bestätigt. Der Benutzer hat die HP1-Trim-IDs `1388000f`/`1388000b` und HP2-IDs `1388000d`/`13880009` sowie das Schreiben beider Parameter für jeden Ausgang bestätigt. Die dB-Zuordnung für Kopfhörer bleibt vorläufig.
 
 ```sh
 mise install

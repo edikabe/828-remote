@@ -24,7 +24,7 @@ L’identifiant MONITOR MONO `139a0000` est confirmé par l’utilisateur. Son e
 
 Définit des opérations indépendantes du transport, par exemple : sélectionner une sortie, régler son niveau et son mute, basculer le MONITOR mono/stéréo et consulter l’état propre à chaque sortie. Cette couche porte les limites, la sémantique et les conversions d’unités.
 
-La relation `dB = -trim` est confirmée empiriquement uniquement pour MONITOR ; son application aux sorties casque reste provisoire dans l’attente d’un test matériel, et l’interface préfixe leurs valeurs dB par `~`. Ce n’est pas une règle officielle de MOTU. Les valeurs d’état inconnues doivent rester inconnues : ne pas inventer un état pour effectuer un toggle (mute ou mono).
+La relation `dB = -trim` est confirmée empiriquement uniquement pour MONITOR ; son application aux sorties casque reste provisoire dans l’attente d’un test matériel. Ce n’est pas une règle officielle de MOTU. Les valeurs d’état inconnues doivent rester inconnues : ne pas inventer un état pour effectuer un toggle (mute ou mono).
 
 ### 3. Adaptateur CueMix 5 (existant, à isoler)
 

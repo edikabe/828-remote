@@ -24,7 +24,7 @@ Der Benutzer hat die MONITOR-MONO-ID `139a0000` bestätigt. Hardwarewirkung, Pol
 
 Definiert transportunabhängige Operationen, zum Beispiel: Ausgang auswählen, dessen Pegel und Mute steuern, MONITOR zwischen Mono und Stereo umschalten und den Zustand jedes Ausgangs abfragen. Diese Schicht verantwortet Grenzen, Semantik und Einheitenumrechnungen.
 
-Die Beziehung `dB = -trim` wurde empirisch nur für MONITOR bestätigt; für die Kopfhörerausgänge ist sie bis zur Hardwareprüfung vorläufig, und die Oberfläche kennzeichnet deren dB-Werte mit vorangestelltem `~`. Sie ist keine offizielle MOTU-Regel. Unbekannter Zustand muss unbekannt bleiben: Für ein Umschalten von Mute oder MONO darf kein Zustand angenommen werden.
+Die Beziehung `dB = -trim` wurde empirisch nur für MONITOR bestätigt; für die Kopfhörerausgänge ist sie bis zur Hardwareprüfung vorläufig. Sie ist keine offizielle MOTU-Regel. Unbekannter Zustand muss unbekannt bleiben: Für ein Umschalten von Mute oder MONO darf kein Zustand angenommen werden.
 
 ### 3. CueMix-5-Adapter (vorhanden, zu isolieren)
 

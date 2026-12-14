@@ -207,18 +207,8 @@ pub fn draw_theme_picker(frame: &mut Frame<'_>, selected: Theme, locale: Locale)
     );
 }
 
-fn format_db_label(source: OutputSource, db: Option<i16>) -> String {
-    db.map_or_else(
-        || "— dB".to_owned(),
-        |value| {
-            let approximation = if matches!(source, OutputSource::Monitor) {
-                ""
-            } else {
-                "~"
-            };
-            format!("{approximation}{value} dB")
-        },
-    )
+fn format_db_label(db: Option<i16>) -> String {
+    db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"))
 }
 
 fn draw_header(
@@ -240,7 +230,7 @@ fn draw_header(
     ];
     if frame.area().height < 18 {
         spans.push(Span::styled(
-            format!("   {}", format_db_label(source, db)),
+            format!("   {}", format_db_label(db)),
             Style::default()
                 .fg(colors.green)
                 .add_modifier(Modifier::BOLD),
@@ -448,7 +438,7 @@ fn draw_front_display(
     );
 
     let db = trim.map(|value| -(i16::from(value)));
-    let db_label = format_db_label(source, db);
+    let db_label = format_db_label(db);
     let value_width = u16::try_from(db_label.chars().count() + 2)
         .unwrap_or(gauge.width)
         .min(gauge.width);
@@ -822,7 +812,7 @@ fn draw_too_small(
         tr(locale, "N/D")
     };
     let mono = switch_label(state.mono, locale);
-    let db_label = format_db_label(source, db);
+    let db_label = format_db_label(db);
     let help_or_notice = match notice {
         Some(message) => Line::from(Span::styled(
             message,
@@ -1271,7 +1261,8 @@ mod tests {
         };
         let text = rendered_text(56, 20, OutputSource::Headphones1, state);
         assert!(text.contains("HEADPHONES #1"));
-        assert!(text.contains("~-32 dB"));
+        assert!(text.contains("-32 dB"));
+        assert!(!text.contains('~'));
         assert!(text.contains("VU"));
         assert!(text.contains("  dB  L"));
         assert!(text.contains("MUET"));
@@ -1290,7 +1281,8 @@ mod tests {
         };
         let text = rendered_text(56, 20, OutputSource::Headphones2, state);
         assert!(text.contains("HEADPHONES #2"));
-        assert!(text.contains("~-28 dB"));
+        assert!(text.contains("-28 dB"));
+        assert!(!text.contains('~'));
         assert!(text.contains("MUET"));
         assert!(text.contains("OUI"));
         assert!(!text.contains("MONO"));

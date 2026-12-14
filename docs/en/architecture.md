@@ -24,7 +24,7 @@ The MONITOR MONO ID `139a0000` was confirmed by the user. Its hardware effect, p
 
 Defines transport-independent operations, for example: select an output, adjust its level, enable/disable its mute, toggle MONITOR mono/stereo, and read per-output state. This layer owns limits, semantics, and unit conversions.
 
-The `dB = -trim` relationship is empirically confirmed for MONITOR only; applying it to either headphone output remains provisional pending hardware validation, and it is not an official MOTU rule. The UI prefixes headphone dB estimates with `~`. Unknown state must remain unknown: do not invent a state to perform a toggle (Mute or MONO).
+The `dB = -trim` relationship is empirically confirmed for MONITOR only; applying it to either headphone output remains provisional pending hardware validation, and it is not an official MOTU rule. Unknown state must remain unknown: do not invent a state to perform a toggle (Mute or MONO).
 
 ### 3. CueMix 5 adapter (existing, to be isolated)
 
