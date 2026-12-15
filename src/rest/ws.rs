@@ -238,7 +238,7 @@ mod tests {
             let mut client = connect_async(req).await.unwrap().0;
             assert_eq!(
                 reply(&mut client).await,
-                json!({"monitors12":null,"headphones1":null,"headphones2":null,"line34":null,"line56":null,"line78":null,"line910":null})
+                json!({"monitors12":null,"headphones1":null,"headphones2":null,"line34":null,"line56":null,"line78":null,"line910":null,"line12":null})
             );
             clients.push(client);
         }
@@ -252,7 +252,7 @@ mod tests {
         for client in &mut clients {
             assert_eq!(
                 reply(client).await,
-                json!({"monitors12":null,"headphones1":null,"headphones2":-61,"line34":-42,"line56":-43,"line78":-44,"line910":-45})
+                json!({"monitors12":null,"headphones1":null,"headphones2":-61,"line34":-42,"line56":-43,"line78":-44,"line910":-45,"line12":null})
             );
         }
         assert!(rx.try_recv().is_err());
@@ -285,6 +285,7 @@ mod tests {
             (7, "adjust", "line56", 2),
             (8, "adjust", "line78", 2),
             (9, "adjust", "line910", 2),
+            (10, "adjust", "line12", 2),
         ] {
             client
                 .send(Message::text(
@@ -295,7 +296,7 @@ mod tests {
         }
         // Withhold all replies until all commands have reached the manager.
         timeout(WRITE_TIMEOUT, async {
-            while rx.len() < 9 {
+            while rx.len() < 10 {
                 tokio::task::yield_now().await;
             }
         })

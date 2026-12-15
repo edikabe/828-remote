@@ -617,13 +617,14 @@ fn draw_carousel_heading(
 
 fn display_channel_label(source: OutputSource) -> &'static str {
     match source {
-        OutputSource::Monitor => "1-2",
+        OutputSource::Monitor => "",
         OutputSource::Headphones1 => "1",
         OutputSource::Headphones2 => "2",
         OutputSource::Line34 => "3-4",
         OutputSource::Line56 => "5-6",
         OutputSource::Line78 => "7-8",
         OutputSource::Line910 => "9-10",
+        OutputSource::Line12 => "1-2",
     }
 }
 
@@ -1003,7 +1004,7 @@ mod tests {
                 text.contains(mute_label),
                 "missing {mute_label} for {locale:?}"
             );
-            assert!(text.contains("HEADPHONES #1"));
+            assert!(text.contains("PHONES #1"));
             assert!(!text.contains("MONITOR"));
             assert!(text.contains("VU"));
             assert!(
@@ -1022,7 +1023,7 @@ mod tests {
                 draw_source_picker(
                     frame,
                     OutputSource::Line910,
-                    [false, true, true, true, false, true, true],
+                    [false, true, true, false, true, false, true, true],
                     Locale::Fr,
                     Theme::default(),
                 )
@@ -1035,13 +1036,29 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(text.contains("[ ] MONITORS (1-2)"));
-        assert!(text.contains("[x] HEADPHONES #1"));
-        assert!(text.contains("[x] HEADPHONES #2"));
+        assert!(text.contains("[ ] MONITORING"));
+        assert!(text.contains("[x] PHONES #1"));
+        assert!(text.contains("[x] PHONES #2"));
+        assert!(text.contains("[ ] LINE OUT 1-2"));
         assert!(text.contains("[x] LINE OUT 3-4"));
         assert!(text.contains("[ ] LINE OUT 5-6"));
         assert!(text.contains("[x] LINE OUT 7-8"));
         assert!(text.contains("▶ [x] LINE OUT 9-10"));
+        let labels = [
+            "MONITORING",
+            "PHONES #1",
+            "PHONES #2",
+            "LINE OUT 1-2",
+            "LINE OUT 3-4",
+            "LINE OUT 5-6",
+            "LINE OUT 7-8",
+            "LINE OUT 9-10",
+        ];
+        assert!(
+            labels
+                .windows(2)
+                .all(|pair| text.find(pair[0]) < text.find(pair[1]))
+        );
         assert!(text.contains("Espace"));
     }
 
@@ -1197,9 +1214,9 @@ mod tests {
         assert!(text.contains("STÉRÉO"));
         assert!(text.contains("ÉCRAN 828"));
         assert!(!text.contains("CASQUES"));
-        assert!(text.contains("MONITOR"));
+        assert!(text.contains("MONITORING"));
         assert!(text.contains("VU"));
-        assert!(text.contains("1-2"));
+        assert!(!text.contains("1-2"));
     }
 
     #[test]
@@ -1280,14 +1297,14 @@ mod tests {
         let quiet = rendered_text(100, 30, OutputSource::Headphones1, state(100));
         let unknown = rendered_text(100, 30, OutputSource::Monitor, OutputState::default());
 
-        for label in ["ÉCRAN 828", "VU", "MONITORS (1-2)", "0 dB", "1-2"] {
+        for label in ["ÉCRAN 828", "VU", "MONITORING", "0 dB"] {
             assert!(
                 loud.contains(label),
                 "missing front-display element: {label}"
             );
         }
         assert!(!quiet.contains("-100 dB"));
-        assert_eq!(quiet.matches("HEADPHONES #1").count(), 1);
+        assert_eq!(quiet.matches("PHONES #1").count(), 1);
         assert_eq!(quiet.matches("-∞ dB").count(), 1);
         assert!(unknown.contains("— dB"));
         assert_eq!(volume_arc_progress(Some(0)), Some(1.0));
@@ -1320,6 +1337,7 @@ mod tests {
             OutputSource::Line56,
             OutputSource::Line78,
             OutputSource::Line910,
+            OutputSource::Line12,
         ] {
             for (width, height) in [(100, 30), (56, 20), (30, 8)] {
                 let text = rendered_text(width, height, source, state);
@@ -1347,7 +1365,7 @@ mod tests {
             ..OutputState::default()
         };
         let text = rendered_text(56, 20, OutputSource::Headphones1, state);
-        assert!(text.contains("HEADPHONES #1"));
+        assert!(text.contains("PHONES #1"));
         assert!(text.contains("-32 dB"));
         assert!(!text.contains('~'));
         assert!(text.contains("VU"));
@@ -1367,7 +1385,7 @@ mod tests {
             ..OutputState::default()
         };
         let text = rendered_text(56, 20, OutputSource::Headphones2, state);
-        assert!(text.contains("HEADPHONES #2"));
+        assert!(text.contains("PHONES #2"));
         assert!(text.contains("-28 dB"));
         assert!(!text.contains('~'));
         assert!(text.contains("MUET"));
@@ -1381,7 +1399,7 @@ mod tests {
     fn unknown_headphones_trim_shows_pending_state() {
         let text = rendered_text(56, 20, OutputSource::Headphones1, OutputState::default());
         assert!(text.contains("— dB"));
-        assert!(text.contains("HEADPHONES #1"));
+        assert!(text.contains("PHONES #1"));
         assert!(!text.contains("CASQUES"));
         assert!(text.contains("1"));
         assert!(text.contains("MUET"));
@@ -1391,7 +1409,7 @@ mod tests {
     #[test]
     fn unknown_headphones_two_state_is_shown_without_guessing() {
         let text = rendered_text(56, 20, OutputSource::Headphones2, OutputState::default());
-        assert!(text.contains("HEADPHONES #2"));
+        assert!(text.contains("PHONES #2"));
         assert!(text.contains("— dB"));
         assert!(text.contains("MUET"));
         assert!(text.contains("?"));
@@ -1417,7 +1435,7 @@ mod tests {
     fn very_small_terminal_uses_a_compact_readout() {
         let state = OutputState::default();
         let text = rendered_text(30, 8, OutputSource::Headphones1, state);
-        assert!(text.contains("HEADPHONES #1"));
+        assert!(text.contains("PHONES #1"));
         assert!(text.contains("— dB"));
         assert!(text.contains("MUET ?"));
         assert!(!text.contains("MONO"));

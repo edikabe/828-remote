@@ -56,7 +56,7 @@ impl Locale {
             Err(error) => return Err(error),
         };
         file.write_all(
-            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitors12\", \"headphones1\", \"headphones2\", \"line34\", \"line56\", \"line78\", \"line910\"]\n# Theme is selected with t in the app; available: motu-midnight, dracula, nord, gruvbox-dark, tokyo-night.\n",
+            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitors12\", \"headphones1\", \"headphones2\", \"line12\", \"line34\", \"line56\", \"line78\", \"line910\"]\n# Theme is selected with t in the app; available: motu-midnight, dracula, nord, gruvbox-dark, tokyo-night.\n",
         )
     }
     pub fn ensure_config_file() -> io::Result<()> {
@@ -503,24 +503,6 @@ impl Locale {
                 ],
             ),
             (
-                "CONFIRMED",
-                [
-                    "{SOURCE}: {DB} dB (trim {TRIM}/100).",
-                    "{SOURCE} : {DB} dB (trim {TRIM}/100).",
-                    "{SOURCE}: {DB} dB (trim {TRIM}/100).",
-                    "{SOURCE}: {DB} dB (Trim {TRIM}/100).",
-                ],
-            ),
-            (
-                "NO_CONFIRMATION",
-                [
-                    "No confirmation received (command was still sent).",
-                    "Pas de confirmation reçue (commande envoyée tout de même).",
-                    "No se recibió confirmación (el comando sí se envió).",
-                    "Keine Bestätigung erhalten (Befehl wurde trotzdem gesendet).",
-                ],
-            ),
-            (
                 "VOLUME_UNAVAILABLE",
                 [
                     "Volume adjustment is not available for {SOURCE}: mapping not verified.",
@@ -599,15 +581,6 @@ impl Locale {
                     "Valeur inattendue pour {SOURCE} : {VALUE}",
                     "Valor inesperado de {SOURCE}: {VALUE}",
                     "Unerwarteter Wert für {SOURCE}: {VALUE}",
-                ],
-            ),
-            (
-                "CONFIRMATION_ERROR",
-                [
-                    "Error while waiting for confirmation: {ERROR}",
-                    "Erreur en attente de confirmation : {ERROR}",
-                    "Error al esperar la confirmación: {ERROR}",
-                    "Fehler beim Warten auf Bestätigung: {ERROR}",
                 ],
             ),
             (
@@ -791,17 +764,17 @@ mod tests {
         let source = "language = \"de\"\noutputs = [\n  \"monitors12\",\n  \"headphones2\",\n]\n";
         assert_eq!(
             Locale::enabled_outputs(source),
-            Some([true, false, true, false, false, false, false])
+            Some([true, false, true, false, false, false, false, false])
         );
         assert_eq!(
             Locale::enabled_outputs("outputs = [\n  \"monitors12\",\n  \"headphones1\",\n]\n"),
-            Some([true, true, false, false, false, false, false])
+            Some([true, true, false, false, false, false, false, false])
         );
         assert_eq!(
             Locale::enabled_outputs(
                 r#"outputs = ["monitors12", "headphones1", "headphones2", "line34"]"#
             ),
-            Some([true, true, true, true, false, false, false])
+            Some([true, true, true, false, true, false, false, false])
         );
         assert_eq!(Locale::enabled_outputs("outputs = []"), None);
 
@@ -812,7 +785,7 @@ mod tests {
             .join("remote-828.toml");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, source).unwrap();
-        Locale::save_enabled_outputs_at(&path, [false, true, true, true, true, true, true])
+        Locale::save_enabled_outputs_at(&path, [false, true, true, false, true, true, true, true])
             .unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         assert_eq!(
@@ -821,9 +794,9 @@ mod tests {
         );
         assert_eq!(
             Locale::enabled_outputs(&saved),
-            Some([false, true, true, true, true, true, true])
+            Some([false, true, true, false, true, true, true, true])
         );
-        assert!(Locale::save_enabled_outputs_at(&path, [false; 7]).is_err());
+        assert!(Locale::save_enabled_outputs_at(&path, [false; 8]).is_err());
         fs::remove_dir_all(path.ancestors().nth(2).unwrap()).unwrap();
     }
 

@@ -502,11 +502,12 @@ mod tests {
     use super::*;
     use futures_util::sink;
 
-    pub(super) const LINE_PAIRS: [(OutputSource, u8, u8); 4] = [
+    pub(super) const LINE_PAIRS: [(OutputSource, u8, u8); 5] = [
         (OutputSource::Line34, 1, 3),
         (OutputSource::Line56, 5, 7),
         (OutputSource::Line78, 6, 4),
         (OutputSource::Line910, 2, 0),
+        (OutputSource::Line12, 12, 8),
     ];
 
     #[test]
@@ -822,7 +823,7 @@ mod tests {
             );
             assert_eq!(state.output(source).trim, None);
             assert_eq!(tracking.channels[0], [None; 2]);
-            assert_eq!(state.line_channels, [[None; 2]; 4]);
+            assert_eq!(state.line_channels, [[None; 2]; 5]);
         }
     }
 

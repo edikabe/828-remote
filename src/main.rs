@@ -1,4 +1,5 @@
 mod command;
+mod help;
 mod locale;
 mod preferences;
 mod protocol;
@@ -179,6 +180,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .parse::<u16>()?;
     let mut serial = env::var("MOTU_SERIAL").unwrap_or_else(|_| DEFAULT_SERIAL.to_owned());
     let mut mode = None;
+    let mut output = None;
     let mut log_level = None;
     let mut args = env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
@@ -200,6 +202,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         .text("MISSING_OPTION")
                         .replace("{OPTION}", "--serial")
                 })?
+            }
+            "--output" => {
+                let value = args
+                    .next()
+                    .ok_or("--output requires an output identifier")?;
+                output = Some(
+                    OutputSource::ALL
+                        .into_iter()
+                        .find(|source| source.id() == value)
+                        .ok_or_else(|| format!("Unknown output: {value}"))?,
+                );
             }
             "up" => {
                 mode = Some(Mode::Command(ControlCommand::AdjustVolume {
@@ -225,6 +238,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 mode = Some(Mode::Command(ControlCommand::SetMute {
                     source: OutputSource::Monitor,
                     muted: false,
+                }))
+            }
+            "toggle-mute" => {
+                mode = Some(Mode::Command(ControlCommand::ToggleMute(
+                    OutputSource::Monitor,
+                )))
+            }
+            "mono-on" | "mono-off" => {
+                mode = Some(Mode::Command(ControlCommand::SetMono {
+                    source: OutputSource::Monitor,
+                    mono: arg == "mono-on",
                 }))
             }
             "toggle-mono" => {
@@ -258,6 +282,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 mode = Some(Mode::Trace(format));
             }
             "--help" | "-h" => {
+                if let Some(mode) = mode {
+                    help::print(&help::command(mode, locale));
+                    return Ok(());
+                }
                 let help = match locale {
                     locale::Locale::En => {
                         "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode and the last selected panel is restored ({MONITOR} by default). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ changes panel; Space opens the panel list; ↑/↓ adjusts volume; Shift+↑/↓: ±3 dB; m toggles mute when state is known; o toggles {MONITOR} mono; t previews color themes (arrows browse, Enter applies, Esc cancels); q/Esc quits.\nDefaults: {HOST}:{PORT}/{SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
@@ -272,16 +300,32 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         "Verwendung: remote-828 [--host HOST] [--port PORT] [--serial SERIENNUMMER] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nOhne Befehl startet der interaktive Modus und stellt den zuletzt gewählten Ausgang wieder her ({MONITOR} als Vorgabe). `trace` gibt rohe WebSocket-Frames aus; `trace --events` zeigt fünf Byte lange Parameter-Ereigniskandidaten einschließlich unbekannter IDs. ←/→ wechselt den Ausgang; Leertaste öffnet die Ausgangsliste; ↑/↓ regelt die Lautstärke; Umschalt+↑/↓: ±3 dB; m schaltet Stummschaltung um, falls der Status bekannt ist; o schaltet Mono für {MONITOR} um; t zeigt Farbthemen als Vorschau (Pfeile wählen, Enter übernimmt, Esc bricht ab); q/Esc beendet.\nVorgaben: {HOST}:{PORT}/{SERIAL}\nUmgebung: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI-Optionen haben Vorrang); MOTU_WS_URL ersetzt die vollständige URL"
                     }
                 };
-                println!(
-                    "{}",
-                    help.replace("{MONITOR}", OutputSource::Monitor.label())
-                        .replace("{HOST}", &host)
-                        .replace("{PORT}", &port.to_string())
-                        .replace("{SERIAL}", &serial)
-                );
-                println!(
-                    "serve [--no-logs | --log-level off|error|warn|info|debug|trace]: REST + WebSocket API on 127.0.0.1:8280 (GET /ws, POST/PUT /volume/{{monitors12|headphones1|headphones2|line34|line56|line78|line910}})"
-                );
+                let commands = match locale {
+                    Locale::En => "Commands",
+                    Locale::Fr => "Commandes",
+                    Locale::Es => "Comandos",
+                    Locale::De => "Befehle",
+                };
+                let (before_controls, _) = help.split_once(". `trace`").unwrap();
+                let help = format!("{before_controls}.")
+                    .replace(
+                        " [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]",
+                        " [COMMAND]",
+                    )
+                    .replace("{MONITOR}", OutputSource::Monitor.label())
+                    .replace("{HOST}", &host)
+                    .replace("{PORT}", &port.to_string())
+                    .replace("{SERIAL}", &serial)
+                    .replace(
+                        &format!(" ({MONITOR}", MONITOR = OutputSource::Monitor.label()),
+                        &format!("\n  ({MONITOR}", MONITOR = OutputSource::Monitor.label()),
+                    );
+                help::print(&format!(
+                    "{}\n\n{}\n\n{commands}:\n{}\n\n  remote-828 up --output headphones1\n  remote-828 <COMMAND> --help",
+                    help,
+                    help::connection(locale),
+                    help::command_list(locale)
+                ));
                 return Ok(());
             }
             _ => {
@@ -292,7 +336,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if host.is_empty() || host.contains('/') || serial.is_empty() || serial.contains('/') {
         return Err(locale.text("BAD_HOST_SERIAL").into());
     }
-    let mode = mode.unwrap_or(Mode::Interactive);
+    let mode = match (mode.unwrap_or(Mode::Interactive), output) {
+        (
+            Mode::Command(ControlCommand::AdjustVolume {
+                direction, step, ..
+            }),
+            Some(source),
+        ) => Mode::Command(ControlCommand::AdjustVolume {
+            source,
+            direction,
+            step,
+        }),
+        (Mode::Command(ControlCommand::SetMute { muted, .. }), Some(source)) => {
+            Mode::Command(ControlCommand::SetMute { source, muted })
+        }
+        (Mode::Command(ControlCommand::ToggleMute(_)), Some(source)) => {
+            Mode::Command(ControlCommand::ToggleMute(source))
+        }
+        (_, Some(_)) => {
+            return Err(
+                "--output is only available for up, down, mute, unmute and toggle-mute".into(),
+            );
+        }
+        (mode, None) => mode,
+    };
+    if let Mode::Command(
+        ControlCommand::SetMute { source, .. } | ControlCommand::ToggleMute(source),
+    ) = mode
+    {
+        if !source.has_mute_mapping() {
+            return Err(command::CommandError::UnsupportedMute(source)
+                .to_string()
+                .into());
+        }
+    }
     if matches!(mode, Mode::Rest) {
         log::set_logger(&rest::ServerLogger).map_err(|_| "Cannot initialize server logger")?;
         log::set_max_level(log_level.unwrap_or(log::LevelFilter::Info));
@@ -491,20 +568,20 @@ fn format_parameter_event(data: &[u8], locale: locale::Locale) -> Option<String>
             OutputSource::Monitor.label()
         ),
         Some(DeviceEvent::Headphones1Trim(_)) => format!(
-            "{} {} HEADPHONES #1",
+            "{} {} PHONES #1",
             locale.text("VOLUME_LABEL"),
             locale.text("POSSIBLE")
         ),
         Some(DeviceEvent::Headphones1Mute(_)) => {
-            format!("{} HEADPHONES #1", locale.text("MUTE_LABEL"))
+            format!("{} PHONES #1", locale.text("MUTE_LABEL"))
         }
         Some(DeviceEvent::Headphones2Trim(_)) => format!(
-            "{} {} HEADPHONES #2",
+            "{} {} PHONES #2",
             locale.text("VOLUME_LABEL"),
             locale.text("POSSIBLE")
         ),
         Some(DeviceEvent::Headphones2Mute(_)) => {
-            format!("{} HEADPHONES #2", locale.text("MUTE_LABEL"))
+            format!("{} PHONES #2", locale.text("MUTE_LABEL"))
         }
         Some(DeviceEvent::Line34Mute(_)) => format!("{} LINE OUT 3-4", locale.text("MUTE_LABEL")),
         Some(DeviceEvent::LineTrim(OutputSource::Line34, 0, _)) => {
@@ -563,7 +640,11 @@ fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
         Mode::Command(ControlCommand::ToggleMono(source)) => {
             source.supports_mono() && state.output(source).mono.is_none()
         }
-        Mode::Command(ControlCommand::SetMute { .. } | ControlCommand::AlignLine(_)) => false,
+        Mode::Command(
+            ControlCommand::SetMute { .. }
+            | ControlCommand::SetMono { .. }
+            | ControlCommand::AlignLine(_),
+        ) => false,
     }
 }
 
@@ -669,72 +750,12 @@ where
         return Ok(());
     };
 
-    let (mut sink, mut stream) = socket.split();
     let status = format!(
         "{} {}: trim {previous_trim} → {target}/100",
         source.label(),
         locale.text("VOLUME_LABEL")
     );
     println!("{}", locale.text("SENT").replace("{STATUS}", &status));
-    let confirmation = timeout(Duration::from_secs(2), async {
-        while let Some(message) = stream.next().await {
-            match message? {
-                Message::Binary(data) => {
-                    if let Some(event) = decode_event(&data) {
-                        let value =
-                            match (source, event) {
-                                (OutputSource::Monitor, DeviceEvent::MonitorTrim(value))
-                                    if value <= MAX_OUTPUT_TRIM =>
-                                {
-                                    Some(value)
-                                }
-                                (
-                                    OutputSource::Headphones1,
-                                    DeviceEvent::Headphones1Trim(value),
-                                ) if value <= MAX_OUTPUT_TRIM => Some(value),
-                                (
-                                    OutputSource::Headphones2,
-                                    DeviceEvent::Headphones2Trim(value),
-                                ) if value <= MAX_OUTPUT_TRIM => Some(value),
-                                _ => None,
-                            };
-                        if let Some(value) = value
-                            && value <= MAX_OUTPUT_TRIM
-                            && value == target
-                        {
-                            return Ok::<Option<u8>, tokio_tungstenite::tungstenite::Error>(Some(
-                                value,
-                            ));
-                        }
-                    }
-                }
-                Message::Ping(data) => sink.send(Message::Pong(data)).await?,
-                Message::Close(_) => return Ok(None),
-                _ => {}
-            }
-        }
-        Ok(None)
-    })
-    .await;
-    match confirmation {
-        Ok(Ok(Some(value))) => println!(
-            "{}",
-            locale
-                .text("CONFIRMED")
-                .replace("{SOURCE}", source.label())
-                .replace("{DB}", &format_db(-i16::from(value)))
-                .replace("{TRIM}", &value.to_string())
-        ),
-        Ok(Ok(None)) | Err(_) => {
-            println!("{}", locale.text("NO_CONFIRMATION"))
-        }
-        Ok(Err(error)) => eprintln!(
-            "{}",
-            locale
-                .text("CONFIRMATION_ERROR")
-                .replace("{ERROR}", &error.to_string())
-        ),
-    }
     Ok(())
 }
 
@@ -742,7 +763,7 @@ async fn show_splash(theme: Theme) -> Result<(), Box<dyn Error>> {
     let mut terminal = ratatui::init();
     let _restore_tui = RestoreTui;
     let colors = theme.palette();
-    for frame_index in 0..20 {
+    for frame_index in 0..15 {
         terminal.draw(|frame| {
             use ratatui::{
                 layout::{Alignment, Constraint, Direction, Layout},
@@ -1180,6 +1201,7 @@ fn command_source(command: ControlCommand) -> OutputSource {
         ControlCommand::AlignLine(source)
         | ControlCommand::AdjustVolume { source, .. }
         | ControlCommand::SetMute { source, .. }
+        | ControlCommand::SetMono { source, .. }
         | ControlCommand::ToggleMute(source)
         | ControlCommand::ToggleMono(source) => source,
     }
@@ -1349,7 +1371,7 @@ mod tests {
 
     #[test]
     fn output_navigation_skips_sources_disabled_in_the_picker() {
-        let enabled = [true, false, true, false, false, false, false];
+        let enabled = [true, false, true, false, false, false, false, false];
         assert_eq!(
             next_enabled_source(OutputSource::Monitor, true, enabled),
             OutputSource::Headphones2
@@ -1363,14 +1385,14 @@ mod tests {
             OutputSource::Monitor
         );
         assert_eq!(
-            first_enabled_source([false, false, true, false, false, false, false]),
+            first_enabled_source([false, false, true, false, false, false, false, false]),
             OutputSource::Headphones2
         );
         assert_eq!(
             next_enabled_source(
                 OutputSource::Headphones2,
                 true,
-                [false, false, true, false, false, false, false]
+                [false, false, true, false, false, false, false, false]
             ),
             OutputSource::Headphones2
         );
@@ -1419,15 +1441,15 @@ mod tests {
     fn event_trace_labels_known_ids_keeps_unknown_ids_and_skips_other_frames() {
         assert_eq!(
             format_parameter_event(&[0x04, 0x04, 0, 0x0a, 1], locale::Locale::Fr).as_deref(),
-            Some("ÉVÉNEMENT MUET HEADPHONES #1 [0404000a] = 0x01")
+            Some("ÉVÉNEMENT MUET PHONES #1 [0404000a] = 0x01")
         );
         assert_eq!(
             format_parameter_event(&[0x04, 0x04, 0, 0x0c, 1], locale::Locale::Fr).as_deref(),
-            Some("ÉVÉNEMENT MUET HEADPHONES #2 [0404000c] = 0x01")
+            Some("ÉVÉNEMENT MUET PHONES #2 [0404000c] = 0x01")
         );
         assert_eq!(
             format_parameter_event(&[0x13, 0x88, 0, 0x0d, 25], locale::Locale::Fr).as_deref(),
-            Some("ÉVÉNEMENT VOLUME POSSIBLE HEADPHONES #2 [1388000d] = 0x19")
+            Some("ÉVÉNEMENT VOLUME POSSIBLE PHONES #2 [1388000d] = 0x19")
         );
         assert_eq!(
             format_parameter_event(&[0x13, 0x88, 0, 1, 0x16], locale::Locale::Fr).as_deref(),
@@ -1511,7 +1533,7 @@ mod tests {
             None
         );
         let known_without_headphones2_mute = ControlState {
-            line_channels: [[Some(22), Some(14)]; 4],
+            line_channels: [[Some(22), Some(14)]; 5],
             line34: OutputState {
                 muted: Some(false),
                 ..OutputState::default()
@@ -1650,7 +1672,7 @@ mod tests {
                 KeyModifiers::NONE,
                 OutputSource::Headphones2
             ),
-            Some(KeyInput::SelectSource(OutputSource::Line34))
+            Some(KeyInput::SelectSource(OutputSource::Line12))
         );
         assert_eq!(
             decode_key(KeyCode::Right, KeyModifiers::NONE, OutputSource::Line910),

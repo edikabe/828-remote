@@ -17,7 +17,7 @@ A big thank-you to the community project [CueMix-Bridge](https://github.com/Rade
 
 ## First step: local Rust prototype
 
-The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITORS (1-2), HEADPHONES #1, HEADPHONES #2, and the LINE OUT pairs 3-4, 5-6, 7-8, and 9-10, with a cyan partial-arc dB gauge inspired by the 828 front-panel output dial. The arc shows the volume setting; a centered vertical stereo VU meter replaces the unused input/output tabs and shows live levels on a provisional non-linear dB scale (−∞, −48, −24, −12, 0), with intentionally more display space for the higher dB ranges. Mute/Mono status is specific to the selected output. Use ←/→ to cycle through outputs; ↑/↓ adjusts the selected output when its trim is known; HP1 and HP2 use their confirmed trim mappings, `m` toggles mute for the selected output when its state is known, and `o` toggles MONITORS (1-2) mono/stereo. The UI marks MONO unavailable on both headphone outputs: HP1's lack of mono control is user-confirmed, and no HP2 mono mapping is currently known. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit. The app remembers the last selected panel and restores it on the next launch; the first launch defaults to MONITORS (1-2). If CueMix has not reported an output's initial state, the panel shows `— dB` or `?`; volume adjustments and mute toggles wait for known state, while explicit `mute`/`unmute` commands remain force commands.
+The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITORING, PHONES #1, PHONES #2, and the LINE OUT pairs 1-2, 3-4, 5-6, 7-8, and 9-10, with a cyan partial-arc dB gauge inspired by the 828 front-panel output dial. The arc shows the volume setting; a centered vertical stereo VU meter replaces the unused input/output tabs and shows live levels on a provisional non-linear dB scale (−∞, −48, −24, −12, 0), with intentionally more display space for the higher dB ranges. Mute/Mono status is specific to the selected output. Use ←/→ to cycle through outputs; ↑/↓ adjusts the selected output when its trim is known; HP1 and HP2 use their confirmed trim mappings, `m` toggles mute for the selected output when its state is known, and `o` toggles MONITORING mono/stereo. The UI marks MONO unavailable on both headphone outputs: HP1's lack of mono control is user-confirmed, and no HP2 mono mapping is currently known. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit. The app remembers the last selected panel and restores it on the next launch; the first launch defaults to MONITORING. If CueMix has not reported an output's initial state, the panel shows `— dB` or `?`; volume adjustments and mute toggles wait for known state, while explicit `mute`/`unmute` commands remain force commands.
 
 The `dB = -trim` mapping was empirically confirmed by the user for MONITOR on their 828. The user confirmed the HP1 trim IDs `1388000f`/`1388000b` and HP2 IDs `1388000d`/`13880009`, including paired writes. The headphone dB relationship remains provisional. These are observations, not an official MOTU protocol specification.
 
@@ -66,10 +66,13 @@ Il n’y a pas de temporisation : des requêtes successives attendant chacune le
 
 | Paire | Cible API | Paramètres de volume |
 |---|---|---|
+| 1-2 | `line12` | `1388000c`, `13880008` |
 | 3-4 | `line34` | `13880001`, `13880003` |
 | 5-6 | `line56` | `13880005`, `13880007` |
 | 7-8 | `line78` | `13880006`, `13880004` |
 | 9-10 | `line910` | `13880002`, `13880000` |
+
+Pour 1-2, les identifiants proviennent de la trace fournie et l’utilisateur a confirmé le fonctionnement des écritures sur sa 828 ; la conversion en dB reste à vérifier. La sélection des sorties déjà enregistrée doit être modifiée dans le sélecteur pour ajouter 1-2.
 
 Aucune écriture au démarrage. Si les deux niveaux sont connus mais différents, la TUI affiche les deux niveaux : appuyez sur `a` pour aligner les deux sorties sur la plus faible. L’API accepte alors les consignes absolues (`PUT` ou `set`) mais refuse les variations relatives. Vérifiez les deux niveaux avant de choisir la cible : elle peut augmenter le volume de l’un des canaux. Tant qu’un niveau manque, aucune écriture n’est possible. Dans la TUI, `m` commande le mute de la paire 3-4 uniquement (`04040002`, 1 = muet, 0 = actif). Le mono et les vumètres des sorties LINE OUT ne sont pas confirmés.
 
@@ -174,24 +177,28 @@ The user also captured these events while toggling Headphones #2 mute:
 This confirms the HP1 mute parameter ID `0404000a` and the observed state values on this device. The app tracks the state and can send writes, though app-side mute effects still need hardware testing. The user also captured HP2 mute events `0404000c` with values `01` then `00`; this matches CueMix-Bridge's `HP2 MUTE` mapping, and the app tracks it. The filtered view now labels it:
 
 ```text
-RX EVENT HEADPHONES #2 MUTE [0404000c] = 0x01
+RX EVENT PHONES #2 MUTE [0404000c] = 0x01
 ```
 
-The filtered view also labels `0404000a` as `HEADPHONES #1 MUTE` and preserves unknown five-byte IDs for discovery:
+The filtered view also labels `0404000a` as `PHONES #1 MUTE` and preserves unknown five-byte IDs for discovery:
 
 ```text
-RX EVENT HEADPHONES #1 MUTE [0404000a] = 0x01
+RX EVENT PHONES #1 MUTE [0404000a] = 0x01
 ```
 
-The user confirmed the Headphones #1 trim IDs `1388000f`/`1388000b` and Headphones #2 trim IDs `1388000d`/`13880009`, including paired writes. The user confirms HP1 has no mono control; no HP2 mono mapping is currently known. HP2 mute writes from the app also still need a hardware test. The user confirmed the MONITOR MONO ID `139a0000`, but its hardware effect/polarity and the MONITOR mute ID `139b0000` remain unverified. One-shot `mute`/`unmute` and `toggle-mono` still target MONITOR; one-shot `up` and `down` are also available.
+The user confirmed the Headphones #1 trim IDs `1388000f`/`1388000b` and Headphones #2 trim IDs `1388000d`/`13880009`, including paired writes. The user confirms HP1 has no mono control; no HP2 mono mapping is currently known. HP2 mute writes from the app also still need a hardware test. The user confirmed the MONITOR MONO ID `139a0000`, but its hardware effect/polarity and the MONITOR mute ID `139b0000` remain unverified. One-shot `up`, `down`, `mute`, `unmute` and `toggle-mute` accept `--output` (default `monitors12`); `mono-on`, `mono-off` and `toggle-mono` target MONITOR. `toggle-mute` requires a known mute state, whereas `mono-on` and `mono-off` send explicit values without requiring an initial mono state. Volume supports `monitors12`, `headphones1`, `headphones2`, `line12`, `line34`, `line56`, `line78` and `line910`. LINE OUT volume changes require both channels to be known and equal. After sending a volume change, the CLI exits without waiting for hardware confirmation; a successful send does not confirm the resulting hardware level. Mute is available only for `monitors12`, `headphones1`, `headphones2` and `line34`; other pairs are rejected because their mute mappings are unknown.
 
 The example device serial is the fictional placeholder `828E0000XX`; replace it with your own serial using `--serial` or `MOTU_SERIAL`. The application defaults to `127.0.0.1:1281`:
 
 ```sh
 mise run control -- --host 192.168.1.20 --port 1281 --serial 828E0000XX interactive
 mise run control -- --host 127.0.0.1 --port 1281 --serial 828E0000XX up
-mise run control -- mute
+mise run control -- up --output headphones1
+mise run control -- mute --output line34
 mise run control -- unmute
+mise run control -- toggle-mute --output headphones1
+mise run control -- mono-on
+mise run control -- mono-off
 mise run control -- toggle-mono
 ```
 

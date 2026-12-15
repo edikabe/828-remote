@@ -11,7 +11,7 @@ pub const PARAMETER_ID_HEADPHONES_2_TRIM: [[u8; 4]; 2] =
 pub const PARAMETER_ID_HEADPHONES_2_MUTE: [u8; 4] = [0x04, 0x04, 0, 0x0c];
 pub const PARAMETER_ID_LINE_34_MUTE: [u8; 4] = [0x04, 0x04, 0, 0x02];
 // Trace order identifies the pair, not physical left/right.
-const LINE_TRIM_IDS: [[u8; 2]; 4] = [[1, 3], [5, 7], [6, 4], [2, 0]];
+const LINE_TRIM_IDS: [[u8; 2]; 5] = [[12, 8], [1, 3], [5, 7], [6, 4], [2, 0]];
 pub const WRITE_FRAME_HEADER: [u8; 2] = [0, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             let ids = match source {
                 OutputSource::Headphones1 => PARAMETER_ID_HEADPHONES_1_TRIM,
                 OutputSource::Headphones2 => PARAMETER_ID_HEADPHONES_2_TRIM,
-                _ => LINE_TRIM_IDS[source.index() - OutputSource::Line34.index()]
+                _ => LINE_TRIM_IDS[source.index() - OutputSource::Line12.index()]
                     .map(|id| [0x13, 0x88, 0, id]),
             };
             Ok(ids.into_iter().map(|id| encode_frame(id, trim)).collect())
@@ -142,7 +142,7 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         id if PARAMETER_ID_HEADPHONES_2_TRIM.contains(&id) => Some(Event::Headphones2Trim(value)),
         [0x13, 0x88, 0, channel_id] => LINE_TRIM_IDS.iter().enumerate().find_map(|(i, ids)| {
             let channel = ids.iter().position(|&id| id == channel_id)?;
-            let source = OutputSource::ALL[OutputSource::Line34.index() + i];
+            let source = OutputSource::ALL[OutputSource::Line12.index() + i];
             Some(Event::LineTrim(source, channel, value))
         }),
         _ => None,
@@ -280,6 +280,7 @@ mod tests {
             (OutputSource::Line56, [5, 7]),
             (OutputSource::Line78, [6, 4]),
             (OutputSource::Line910, [2, 0]),
+            (OutputSource::Line12, [12, 8]),
         ] {
             assert_eq!(
                 encode_action(ControlAction::SetVolume { source, trim: 32 }).unwrap(),
@@ -305,7 +306,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(decode_event(&[0x13, 0x88, 0, 8, 33]), None);
+        assert_eq!(decode_event(&[0x13, 0x88, 0, 10, 33]), None);
     }
 
     #[test]

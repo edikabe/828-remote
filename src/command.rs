@@ -11,6 +11,7 @@ pub enum OutputSource {
     Monitor,
     Headphones1,
     Headphones2,
+    Line12,
     Line34,
     Line56,
     Line78,
@@ -18,10 +19,11 @@ pub enum OutputSource {
 }
 
 impl OutputSource {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Monitor,
         Self::Headphones1,
         Self::Headphones2,
+        Self::Line12,
         Self::Line34,
         Self::Line56,
         Self::Line78,
@@ -33,7 +35,7 @@ impl OutputSource {
     }
 
     const fn line_index(self) -> Option<usize> {
-        self.index().checked_sub(Self::Line34.index())
+        self.index().checked_sub(Self::Line12.index())
     }
 
     pub const fn is_line(self) -> bool {
@@ -49,18 +51,20 @@ impl OutputSource {
             Self::Line56 => "line56",
             Self::Line78 => "line78",
             Self::Line910 => "line910",
+            Self::Line12 => "line12",
         }
     }
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Monitor => "MONITORS (1-2)",
-            Self::Headphones1 => "HEADPHONES #1",
-            Self::Headphones2 => "HEADPHONES #2",
+            Self::Monitor => "MONITORING",
+            Self::Headphones1 => "PHONES #1",
+            Self::Headphones2 => "PHONES #2",
             Self::Line34 => "LINE OUT 3-4",
             Self::Line56 => "LINE OUT 5-6",
             Self::Line78 => "LINE OUT 7-8",
             Self::Line910 => "LINE OUT 9-10",
+            Self::Line12 => "LINE OUT 1-2",
         }
     }
 
@@ -105,7 +109,8 @@ pub struct ControlState {
     pub line56: OutputState,
     pub line78: OutputState,
     pub line910: OutputState,
-    pub(crate) line_channels: [[Option<u8>; 2]; 4],
+    pub line12: OutputState,
+    pub(crate) line_channels: [[Option<u8>; 2]; 5],
 }
 
 impl ControlState {
@@ -147,6 +152,7 @@ impl ControlState {
             OutputSource::Line56 => &self.line56,
             OutputSource::Line78 => &self.line78,
             OutputSource::Line910 => &self.line910,
+            OutputSource::Line12 => &self.line12,
         }
     }
 
@@ -159,6 +165,7 @@ impl ControlState {
             OutputSource::Line56 => &mut self.line56,
             OutputSource::Line78 => &mut self.line78,
             OutputSource::Line910 => &mut self.line910,
+            OutputSource::Line12 => &mut self.line12,
         }
     }
 }
@@ -176,6 +183,10 @@ pub enum ControlCommand {
         muted: bool,
     },
     ToggleMute(OutputSource),
+    SetMono {
+        source: OutputSource,
+        mono: bool,
+    },
     ToggleMono(OutputSource),
 }
 
@@ -272,6 +283,13 @@ impl Command for ControlCommand {
                 output.muted = Some(muted);
                 Ok(Some(ControlAction::SetMute { source, muted }))
             }
+            Self::SetMono { source, mono } => {
+                if !source.supports_mono() {
+                    return Err(CommandError::UnsupportedMono(source));
+                }
+                state.output_mut(source).mono = Some(mono);
+                Ok(Some(ControlAction::SetMono { source, mono }))
+            }
             Self::ToggleMono(source) => {
                 if !source.supports_mono() {
                     return Err(CommandError::UnsupportedMono(source));
@@ -297,6 +315,7 @@ mod tests {
                 "monitors12",
                 "headphones1",
                 "headphones2",
+                "line12",
                 "line34",
                 "line56",
                 "line78",
@@ -409,7 +428,7 @@ mod tests {
         let source = OutputSource::Line34;
         let mut state = ControlState::default();
         assert_eq!(source.label(), "LINE OUT 3-4");
-        assert_eq!(OutputSource::Headphones2.next(), source);
+        assert_eq!(OutputSource::Headphones2.next(), OutputSource::Line12);
         assert_eq!(OutputSource::Monitor.previous(), OutputSource::Line910);
         assert!(source.has_mute_mapping());
         assert_eq!(
