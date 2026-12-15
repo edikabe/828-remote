@@ -37,7 +37,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err(USAGE.into());
     };
     if !matches!((mode.as_str(), rest.len()), ("once", 0) | ("loop", 1..=2))
-        || !matches!(output.as_str(), "monitor" | "headphones1" | "headphones2")
+        || !matches!(
+            output.as_str(),
+            "monitors12"
+                | "headphones1"
+                | "headphones2"
+                | "line34"
+                | "line56"
+                | "line78"
+                | "line910"
+        )
     {
         return Err(USAGE.into());
     }
@@ -59,7 +68,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     for (i, db) in values.iter().enumerate() {
         let id = i + 1;
         let request = json!({"id":id, "action":action, "output":output, "db":db});
-        println!("→ {request}");
+        let label = if action == "set" && *db == -100 {
+            "-∞".to_owned()
+        } else {
+            db.to_string()
+        };
+        println!("→ [{id}] {action} {output} db={label}");
         timeout(
             TIMEOUT,
             socket.send(Message::Text(request.to_string().into())),

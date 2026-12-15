@@ -56,7 +56,12 @@ fn decode_key(code: KeyCode, modifiers: KeyModifiers, source: OutputSource) -> O
                 1
             },
         })),
-        KeyCode::Char('m' | 'M') => Some(KeyInput::Command(ControlCommand::ToggleMute(source))),
+        KeyCode::Char('=') if source.is_line() => {
+            Some(KeyInput::Command(ControlCommand::AlignLine(source)))
+        }
+        KeyCode::Char('m' | 'M') if source.has_mute_mapping() => {
+            Some(KeyInput::Command(ControlCommand::ToggleMute(source)))
+        }
         KeyCode::Char('o' | 'O') => Some(KeyInput::Command(ControlCommand::ToggleMono(source))),
         KeyCode::Char('t' | 'T') => Some(KeyInput::OpenThemePicker),
         KeyCode::Char('q') | KeyCode::Esc => Some(KeyInput::Quit),
@@ -77,8 +82,12 @@ impl Drop for RestoreTui {
         ratatui::restore();
     }
 }
-fn trim_to_db(trim: u8) -> i16 {
-    -(trim as i16)
+fn format_db(db: i16) -> String {
+    if db == -i16::from(MAX_OUTPUT_TRIM) {
+        "-∞".to_owned()
+    } else {
+        db.to_string()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,26 +260,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
             "--help" | "-h" => {
                 let help = match locale {
                     locale::Locale::En => {
-                        "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode and the last selected panel is restored (MONITOR by default). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ changes panel; Space opens the panel list; ↑/↓ adjusts volume; Shift+↑/↓: ±3 dB; m toggles mute when state is known; o toggles MONITOR mono; t previews color themes (arrows browse, Enter applies, Esc cancels); q/Esc quits.\nDefaults: {HOST}:{PORT}/{SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
+                        "Usage: remote-828 [--host HOST] [--port PORT] [--serial SERIAL] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nNo command starts interactive mode and the last selected panel is restored ({MONITOR} by default). `trace` passively prints raw WebSocket frames; `trace --events` shows five-byte parameter-event candidates, including unknown IDs. ←/→ changes panel; Space opens the panel list; ↑/↓ adjusts volume; Shift+↑/↓: ±3 dB; m toggles mute when state is known; o toggles {MONITOR} mono; t previews color themes (arrows browse, Enter applies, Esc cancels); q/Esc quits.\nDefaults: {HOST}:{PORT}/{SERIAL}\nEnvironment: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI options override these); MOTU_WS_URL overrides the full URL"
                     }
                     locale::Locale::Fr => {
-                        "Utilisation : remote-828 [--host HÔTE] [--port PORT] [--serial SÉRIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSans commande, l’application démarre en mode interactif et restaure le dernier panneau sélectionné (MONITOR par défaut). `trace` affiche les trames WebSocket brutes ; `trace --events` affiche les événements candidats de cinq octets, y compris les identifiants inconnus. ←/→ change de panneau ; Espace ouvre la liste ; ↑/↓ règle le volume ; Maj+↑/↓ : ±3 dB ; m active/désactive le muet si l’état est connu ; o active/désactive le mono de MONITOR ; t prévisualise les thèmes (flèches pour parcourir, Entrée valide, Échap annule) ; q/Échap quitte.\nValeurs par défaut : {HOST}:{PORT}/{SERIAL}\nVariables d’environnement : MOTU_HOST, MOTU_PORT, MOTU_SERIAL (options CLI prioritaires) ; MOTU_WS_URL remplace l’adresse complète"
+                        "Utilisation : remote-828 [--host HÔTE] [--port PORT] [--serial SÉRIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSans commande, l’application démarre en mode interactif et restaure le dernier panneau sélectionné ({MONITOR} par défaut). `trace` affiche les trames WebSocket brutes ; `trace --events` affiche les événements candidats de cinq octets, y compris les identifiants inconnus. ←/→ change de panneau ; Espace ouvre la liste ; ↑/↓ règle le volume ; Maj+↑/↓ : ±3 dB ; m active/désactive le muet si l’état est connu ; o active/désactive le mono de {MONITOR} ; t prévisualise les thèmes (flèches pour parcourir, Entrée valide, Échap annule) ; q/Échap quitte.\nValeurs par défaut : {HOST}:{PORT}/{SERIAL}\nVariables d’environnement : MOTU_HOST, MOTU_PORT, MOTU_SERIAL (options CLI prioritaires) ; MOTU_WS_URL remplace l’adresse complète"
                     }
                     locale::Locale::Es => {
-                        "Uso: remote-828 [--host HOST] [--port PUERTO] [--serial SERIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSin comando se inicia el modo interactivo y se restaura el último panel seleccionado (MONITOR por defecto). `trace` muestra tramas WebSocket sin procesar; `trace --events` muestra eventos candidatos de cinco bytes, incluidos identificadores desconocidos. ←/→ cambia de panel; Espacio abre la lista; ↑/↓ ajusta el volumen; Mayús+↑/↓: ±3 dB; m alterna el silencio si se conoce el estado; o alterna mono en MONITOR; t previsualiza temas (flechas para recorrer, Intro aplica, Esc cancela); q/Esc sale.\nValores predeterminados: {HOST}:{PORT}/{SERIAL}\nEntorno: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (las opciones CLI tienen prioridad); MOTU_WS_URL reemplaza la URL completa"
+                        "Uso: remote-828 [--host HOST] [--port PUERTO] [--serial SERIE] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nSin comando se inicia el modo interactivo y se restaura el último panel seleccionado ({MONITOR} por defecto). `trace` muestra tramas WebSocket sin procesar; `trace --events` muestra eventos candidatos de cinco bytes, incluidos identificadores desconocidos. ←/→ cambia de panel; Espacio abre la lista; ↑/↓ ajusta el volumen; Mayús+↑/↓: ±3 dB; m alterna el silencio si se conoce el estado; o alterna mono en {MONITOR}; t previsualiza temas (flechas para recorrer, Intro aplica, Esc cancela); q/Esc sale.\nValores predeterminados: {HOST}:{PORT}/{SERIAL}\nEntorno: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (las opciones CLI tienen prioridad); MOTU_WS_URL reemplaza la URL completa"
                     }
                     locale::Locale::De => {
-                        "Verwendung: remote-828 [--host HOST] [--port PORT] [--serial SERIENNUMMER] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nOhne Befehl startet der interaktive Modus und stellt den zuletzt gewählten Ausgang wieder her (MONITOR als Vorgabe). `trace` gibt rohe WebSocket-Frames aus; `trace --events` zeigt fünf Byte lange Parameter-Ereigniskandidaten einschließlich unbekannter IDs. ←/→ wechselt den Ausgang; Leertaste öffnet die Ausgangsliste; ↑/↓ regelt die Lautstärke; Umschalt+↑/↓: ±3 dB; m schaltet Stummschaltung um, falls der Status bekannt ist; o schaltet Mono für MONITOR um; t zeigt Farbthemen als Vorschau (Pfeile wählen, Enter übernimmt, Esc bricht ab); q/Esc beendet.\nVorgaben: {HOST}:{PORT}/{SERIAL}\nUmgebung: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI-Optionen haben Vorrang); MOTU_WS_URL ersetzt die vollständige URL"
+                        "Verwendung: remote-828 [--host HOST] [--port PORT] [--serial SERIENNUMMER] [interactive|trace [--raw|--events]|up|down|mute|unmute|toggle-mono]\nOhne Befehl startet der interaktive Modus und stellt den zuletzt gewählten Ausgang wieder her ({MONITOR} als Vorgabe). `trace` gibt rohe WebSocket-Frames aus; `trace --events` zeigt fünf Byte lange Parameter-Ereigniskandidaten einschließlich unbekannter IDs. ←/→ wechselt den Ausgang; Leertaste öffnet die Ausgangsliste; ↑/↓ regelt die Lautstärke; Umschalt+↑/↓: ±3 dB; m schaltet Stummschaltung um, falls der Status bekannt ist; o schaltet Mono für {MONITOR} um; t zeigt Farbthemen als Vorschau (Pfeile wählen, Enter übernimmt, Esc bricht ab); q/Esc beendet.\nVorgaben: {HOST}:{PORT}/{SERIAL}\nUmgebung: MOTU_HOST, MOTU_PORT, MOTU_SERIAL (CLI-Optionen haben Vorrang); MOTU_WS_URL ersetzt die vollständige URL"
                     }
                 };
                 println!(
                     "{}",
-                    help.replace("{HOST}", &host)
+                    help.replace("{MONITOR}", OutputSource::Monitor.label())
+                        .replace("{HOST}", &host)
                         .replace("{PORT}", &port.to_string())
                         .replace("{SERIAL}", &serial)
                 );
                 println!(
-                    "serve [--no-logs | --log-level off|error|warn|info|debug|trace]: REST + WebSocket API on 127.0.0.1:8280 (GET /ws, POST/PUT /volume/{{monitor|headphones1|headphones2}})"
+                    "serve [--no-logs | --log-level off|error|warn|info|debug|trace]: REST + WebSocket API on 127.0.0.1:8280 (GET /ws, POST/PUT /volume/{{monitors12|headphones1|headphones2|line34|line56|line78|line910}})"
                 );
                 return Ok(());
             }
@@ -293,7 +303,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Mode::Interactive => {
             let enabled = locale::Locale::load_enabled_outputs();
             let last = load_last_selected_source();
-            if enabled[source_index(last)] {
+            if enabled[last.index()] {
                 last
             } else {
                 first_enabled_source(enabled)
@@ -340,6 +350,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             {
                                 break Err(locale
                                     .text("UNEXPECTED_MONITOR_VALUE")
+                                    .replace("{SOURCE}", OutputSource::Monitor.label())
                                     .replace("{VALUE}", &value.to_string()));
                             }
                             apply_event(&mut state, event);
@@ -466,9 +477,19 @@ fn format_parameter_event(data: &[u8], locale: locale::Locale) -> Option<String>
     let id = format_binary_frame(&data[..4]).replace(' ', "");
     let value = data[4];
     let label = match decode_event(data) {
-        Some(DeviceEvent::MonitorTrim(_)) => format!("{} MONITOR", locale.text("VOLUME_LABEL")),
-        Some(DeviceEvent::MonitorMono(_)) => format!("{} MONITOR", locale.text("MONO")),
-        Some(DeviceEvent::MonitorMute(_)) => format!("{} MONITOR", locale.text("MUTE_LABEL")),
+        Some(DeviceEvent::MonitorTrim(_)) => format!(
+            "{} {}",
+            locale.text("VOLUME_LABEL"),
+            OutputSource::Monitor.label()
+        ),
+        Some(DeviceEvent::MonitorMono(_)) => {
+            format!("{} {}", locale.text("MONO"), OutputSource::Monitor.label())
+        }
+        Some(DeviceEvent::MonitorMute(_)) => format!(
+            "{} {}",
+            locale.text("MUTE_LABEL"),
+            OutputSource::Monitor.label()
+        ),
         Some(DeviceEvent::Headphones1Trim(_)) => format!(
             "{} {} HEADPHONES #1",
             locale.text("VOLUME_LABEL"),
@@ -484,6 +505,16 @@ fn format_parameter_event(data: &[u8], locale: locale::Locale) -> Option<String>
         ),
         Some(DeviceEvent::Headphones2Mute(_)) => {
             format!("{} HEADPHONES #2", locale.text("MUTE_LABEL"))
+        }
+        Some(DeviceEvent::Line34Mute(_)) => format!("{} LINE OUT 3-4", locale.text("MUTE_LABEL")),
+        Some(DeviceEvent::LineTrim(OutputSource::Line34, 0, _)) => {
+            format!("{} LINE OUT 3", locale.text("VOLUME_LABEL"))
+        }
+        Some(DeviceEvent::LineTrim(OutputSource::Line34, 1, _)) => {
+            format!("{} LINE OUT 4", locale.text("VOLUME_LABEL"))
+        }
+        Some(DeviceEvent::LineTrim(source, _, _)) => {
+            format!("{} {}", locale.text("VOLUME_LABEL"), source.label())
         }
         None => locale.text("UNKNOWN_PARAM").to_owned(),
     };
@@ -503,6 +534,8 @@ fn format_binary_frame(bytes: &[u8]) -> String {
 
 fn required_initial_volume(mode: Mode, initial_source: OutputSource) -> Option<OutputSource> {
     match mode {
+        // Unequal line trims must not prevent the carousel from opening.
+        Mode::Interactive if initial_source.is_line() => None,
         Mode::Interactive => Some(initial_source),
         Mode::Trace(_) | Mode::Rest => None,
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => Some(source),
@@ -520,6 +553,8 @@ fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
                 || state.headphones1.muted.is_none()
                 || state.headphones2.trim.is_none()
                 || state.headphones2.muted.is_none()
+                || state.line34.muted.is_none()
+                || state.line_channels.iter().any(|pair| pair.contains(&None))
         }
         Mode::Command(ControlCommand::AdjustVolume { source, .. }) => {
             state.output(source).trim.is_none()
@@ -528,7 +563,7 @@ fn needs_additional_initial_state(mode: Mode, state: &ControlState) -> bool {
         Mode::Command(ControlCommand::ToggleMono(source)) => {
             source.supports_mono() && state.output(source).mono.is_none()
         }
-        Mode::Command(ControlCommand::SetMute { .. }) => false,
+        Mode::Command(ControlCommand::SetMute { .. } | ControlCommand::AlignLine(_)) => false,
     }
 }
 
@@ -561,6 +596,8 @@ fn apply_event(state: &mut ControlState, event: DeviceEvent) {
             state.headphones2.trim = Some(value)
         }
         DeviceEvent::Headphones2Mute(value) => update_switch(&mut state.headphones2.muted, value),
+        DeviceEvent::Line34Mute(value) => update_switch(&mut state.line34.muted, value),
+        DeviceEvent::LineTrim(source, channel, value) => state.observe_line(source, channel, value),
         _ => {}
     }
 }
@@ -685,7 +722,7 @@ where
             locale
                 .text("CONFIRMED")
                 .replace("{SOURCE}", source.label())
-                .replace("{DB}", &trim_to_db(value).to_string())
+                .replace("{DB}", &format_db(-i16::from(value)))
                 .replace("{TRIM}", &value.to_string())
         ),
         Ok(Ok(None)) | Err(_) => {
@@ -772,7 +809,7 @@ where
     hold_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     hold_ticker.tick().await;
     let mut enabled_sources = locale::Locale::load_enabled_outputs();
-    let mut selected_source = if enabled_sources[source_index(initial_source)] {
+    let mut selected_source = if enabled_sources[initial_source.index()] {
         initial_source
     } else {
         first_enabled_source(enabled_sources)
@@ -887,7 +924,7 @@ where
                                                 picker_enabled = enabled_sources;
                                             }
                                             KeyCode::Char(' ') => {
-                                                let index = source_index(picker_source);
+                                                let index = picker_source.index();
                                                 if !picker_enabled[index] || picker_enabled.iter().filter(|enabled| **enabled).count() > 1 {
                                                     picker_enabled[index] = !picker_enabled[index];
                                                 }
@@ -900,7 +937,7 @@ where
                                                     notice = Some((Locale::current().text("SAVE_PANEL_ERROR").replace("{ERROR}", &error.to_string()), now + Duration::from_secs(2)));
                                                     picker_enabled = enabled_sources;
                                                 } else {
-                                                    let chosen = if picker_enabled[source_index(picker_source)] {
+                                                    let chosen = if picker_enabled[picker_source.index()] {
                                                         picker_source
                                                     } else {
                                                         first_enabled_source(picker_enabled)
@@ -1067,7 +1104,12 @@ where
                     }
                 });
                 if let Some(command) = repeat_command {
-                    send_command(&mut sink, &mut state, command).await?;
+                    if let Some(message) = command_notice(&state, command, Locale::current()) {
+                        held_arrow = None;
+                        notice = Some((message, now + Duration::from_secs(2)));
+                    } else {
+                        send_command(&mut sink, &mut state, command).await?;
+                    }
                     redraw = true;
                 }
                 if redraw {
@@ -1107,34 +1149,26 @@ fn load_interactive_theme() -> Theme {
     theme
 }
 
-fn source_index(source: OutputSource) -> usize {
-    match source {
-        OutputSource::Monitor => 0,
-        OutputSource::Headphones1 => 1,
-        OutputSource::Headphones2 => 2,
-    }
+fn first_enabled_source(enabled: [bool; OutputSource::ALL.len()]) -> OutputSource {
+    OutputSource::ALL
+        .into_iter()
+        .find(|source| enabled[source.index()])
+        .unwrap_or(OutputSource::Monitor)
 }
 
-fn first_enabled_source(enabled: [bool; 3]) -> OutputSource {
-    [
-        OutputSource::Monitor,
-        OutputSource::Headphones1,
-        OutputSource::Headphones2,
-    ]
-    .into_iter()
-    .find(|source| enabled[source_index(*source)])
-    .unwrap_or(OutputSource::Monitor)
-}
-
-fn next_enabled_source(current: OutputSource, forward: bool, enabled: [bool; 3]) -> OutputSource {
+fn next_enabled_source(
+    current: OutputSource,
+    forward: bool,
+    enabled: [bool; OutputSource::ALL.len()],
+) -> OutputSource {
     let mut candidate = current;
-    for _ in 0..3 {
+    for _ in 0..enabled.len() {
         candidate = if forward {
             candidate.next()
         } else {
             candidate.previous()
         };
-        if enabled[source_index(candidate)] {
+        if enabled[candidate.index()] {
             return candidate;
         }
     }
@@ -1143,11 +1177,33 @@ fn next_enabled_source(current: OutputSource, forward: bool, enabled: [bool; 3])
 
 fn command_source(command: ControlCommand) -> OutputSource {
     match command {
-        ControlCommand::AdjustVolume { source, .. }
+        ControlCommand::AlignLine(source)
+        | ControlCommand::AdjustVolume { source, .. }
         | ControlCommand::SetMute { source, .. }
         | ControlCommand::ToggleMute(source)
         | ControlCommand::ToggleMono(source) => source,
     }
+}
+
+fn alignment_hint(state: &ControlState, source: OutputSource, locale: Locale) -> Option<String> {
+    if !source.is_line() {
+        return None;
+    }
+    let [Some(left), Some(right)] = state.line_channels(source) else {
+        return None;
+    };
+    if left == right {
+        return None;
+    }
+    let db = |trim| format_db(-i16::from(trim));
+    Some(
+        locale
+            .text("ALIGN_LINE")
+            .replace("{PAIR}", source.label().trim_start_matches("LINE OUT "))
+            .replace("{L}", &db(left))
+            .replace("{R}", &db(right))
+            .replace("{DB}", &db(left.max(right))),
+    )
 }
 
 fn command_notice(state: &ControlState, command: ControlCommand, locale: Locale) -> Option<String> {
@@ -1156,6 +1212,15 @@ fn command_notice(state: &ControlState, command: ControlCommand, locale: Locale)
             ("VOLUME_UNAVAILABLE", source)
         }
         ControlCommand::AdjustVolume { source, .. } if state.output(source).trim.is_none() => {
+            return alignment_hint(state, source, locale).or_else(|| {
+                Some(
+                    locale
+                        .text("UNKNOWN_VOLUME")
+                        .replace("{SOURCE}", source.label()),
+                )
+            });
+        }
+        ControlCommand::AlignLine(source) if state.line_channels(source).contains(&None) => {
             ("UNKNOWN_VOLUME", source)
         }
         ControlCommand::ToggleMute(source) if state.output(source).muted.is_none() => {
@@ -1177,14 +1242,23 @@ fn draw_tui(
     state: &ControlState,
     source: OutputSource,
     notice: Option<&str>,
-    picker: Option<(bool, OutputSource, [bool; 3])>,
+    picker: Option<(bool, OutputSource, [bool; OutputSource::ALL.len()])>,
     theme: Theme,
     theme_preview: Option<Theme>,
 ) -> Result<(), Box<dyn Error>> {
     let theme = theme_preview.unwrap_or(theme);
     let output = state.output(source);
+    let locale = Locale::current();
+    let hint = alignment_hint(state, source, locale);
     terminal.draw(|frame| {
-        ui::draw(frame, source, output, notice, Locale::current(), theme);
+        ui::draw(
+            frame,
+            source,
+            output,
+            hint.as_deref().or(notice),
+            locale,
+            theme,
+        );
         if let Some((true, highlighted, enabled)) = picker {
             ui::draw_source_picker(frame, highlighted, enabled, Locale::current(), theme);
         }
@@ -1202,8 +1276,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn line34_mute_follows_cuemix_and_keyboard() {
+        let source = OutputSource::Line34;
+        let mut state = ControlState::default();
+        let Some(KeyInput::Command(toggle)) =
+            decode_key(KeyCode::Char('m'), KeyModifiers::NONE, source)
+        else {
+            panic!()
+        };
+        assert!(command_notice(&state, toggle, Locale::En).is_some());
+        for value in [1, 0, 1, 0] {
+            apply_event(&mut state, decode_event(&[4, 4, 0, 2, value]).unwrap());
+            assert_eq!(state.line34.muted, Some(value == 1));
+        }
+        assert_eq!(
+            toggle.apply(&mut state).unwrap(),
+            Some(ControlAction::SetMute {
+                source,
+                muted: true
+            })
+        );
+    }
+
+    #[test]
+    fn unequal_line_trims_are_not_missing_cuemix_events() {
+        let mut state = ControlState::default();
+        let command = ControlCommand::AdjustVolume {
+            source: OutputSource::Line34,
+            direction: Direction::Quieter,
+            step: 1,
+        };
+        let notice = |state: &ControlState| command_notice(state, command, Locale::En);
+        for frame in [[0x13, 0x88, 0, 1, 22], [0x13, 0x88, 0, 3, 14]] {
+            apply_event(&mut state, decode_event(&frame).unwrap());
+        }
+        assert_eq!(
+            state.line_channels(OutputSource::Line34),
+            [Some(22), Some(14)]
+        );
+        assert_eq!(
+            notice(&state).as_deref(),
+            Some("3-4: -22 / -14 dB | = align at -22 dB")
+        );
+        let source = OutputSource::Line34;
+        let Some(KeyInput::Command(align)) =
+            decode_key(KeyCode::Char('='), KeyModifiers::NONE, source)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            align.apply(&mut state).unwrap(),
+            Some(ControlAction::SetVolume { source, trim: 22 })
+        );
+        assert_eq!(state.line_channels(source), [Some(22); 2]);
+        assert_eq!(notice(&state), None);
+        assert_eq!(align.apply(&mut state).unwrap(), None);
+        assert_eq!(
+            decode_key(
+                KeyCode::Char('='),
+                KeyModifiers::NONE,
+                OutputSource::Monitor
+            ),
+            None
+        );
+        assert!(command_notice(&ControlState::default(), align, Locale::En).is_some());
+    }
+
+    #[test]
     fn output_navigation_skips_sources_disabled_in_the_picker() {
-        let enabled = [true, false, true];
+        let enabled = [true, false, true, false, false, false, false];
         assert_eq!(
             next_enabled_source(OutputSource::Monitor, true, enabled),
             OutputSource::Headphones2
@@ -1217,11 +1358,15 @@ mod tests {
             OutputSource::Monitor
         );
         assert_eq!(
-            first_enabled_source([false, false, true]),
+            first_enabled_source([false, false, true, false, false, false, false]),
             OutputSource::Headphones2
         );
         assert_eq!(
-            next_enabled_source(OutputSource::Headphones2, true, [false, false, true]),
+            next_enabled_source(
+                OutputSource::Headphones2,
+                true,
+                [false, false, true, false, false, false, false]
+            ),
             OutputSource::Headphones2
         );
     }
@@ -1278,6 +1423,14 @@ mod tests {
         assert_eq!(
             format_parameter_event(&[0x13, 0x88, 0, 0x0d, 25], locale::Locale::Fr).as_deref(),
             Some("ÉVÉNEMENT VOLUME POSSIBLE HEADPHONES #2 [1388000d] = 0x19")
+        );
+        assert_eq!(
+            format_parameter_event(&[0x13, 0x88, 0, 1, 0x16], locale::Locale::Fr).as_deref(),
+            Some("ÉVÉNEMENT VOLUME LINE OUT 3 [13880001] = 0x16")
+        );
+        assert_eq!(
+            format_parameter_event(&[0x13, 0x88, 0, 3, 0x0e], locale::Locale::Fr).as_deref(),
+            Some("ÉVÉNEMENT VOLUME LINE OUT 4 [13880003] = 0x0e")
         );
         assert_eq!(
             format_parameter_event(&[0xaa, 0xbb, 0xcc, 0xdd, 7], locale::Locale::Fr).as_deref(),
@@ -1348,7 +1501,16 @@ mod tests {
             &empty
         ));
         assert!(needs_additional_initial_state(Mode::Interactive, &empty));
+        assert_eq!(
+            required_initial_volume(Mode::Interactive, OutputSource::Line34),
+            None
+        );
         let known_without_headphones2_mute = ControlState {
+            line_channels: [[Some(22), Some(14)]; 4],
+            line34: OutputState {
+                muted: Some(false),
+                ..OutputState::default()
+            },
             monitor: OutputState {
                 muted: Some(false),
                 mono: Some(false),
@@ -1363,6 +1525,7 @@ mod tests {
                 trim: Some(35),
                 ..OutputState::default()
             },
+            ..ControlState::default()
         };
         let mut fully_known = known_without_headphones2_mute;
         fully_known.headphones2.muted = Some(false);
@@ -1474,7 +1637,7 @@ mod tests {
         );
         assert_eq!(
             decode_key(KeyCode::Left, KeyModifiers::NONE, OutputSource::Monitor),
-            Some(KeyInput::SelectSource(OutputSource::Headphones2))
+            Some(KeyInput::SelectSource(OutputSource::Line910))
         );
         assert_eq!(
             decode_key(
@@ -1482,6 +1645,10 @@ mod tests {
                 KeyModifiers::NONE,
                 OutputSource::Headphones2
             ),
+            Some(KeyInput::SelectSource(OutputSource::Line34))
+        );
+        assert_eq!(
+            decode_key(KeyCode::Right, KeyModifiers::NONE, OutputSource::Line910),
             Some(KeyInput::SelectSource(OutputSource::Monitor))
         );
     }

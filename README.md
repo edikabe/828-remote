@@ -17,7 +17,7 @@ A big thank-you to the community project [CueMix-Bridge](https://github.com/Rade
 
 ## First step: local Rust prototype
 
-The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITOR, HEADPHONES #1, and HEADPHONES #2, with a cyan partial-arc dB gauge inspired by the 828 front-panel output dial. The arc shows the volume setting; a centered vertical stereo VU meter replaces the unused input/output tabs and shows live levels on a provisional non-linear dB scale (−∞, −48, −24, −12, 0), with intentionally more display space for the higher dB ranges. Mute/Mono status is specific to the selected output. Use ←/→ to cycle through outputs; ↑/↓ adjusts the selected output when its trim is known; HP1 and HP2 use their confirmed trim mappings, `m` toggles mute for the selected output when its state is known, and `o` toggles MONITOR mono/stereo. The UI marks MONO unavailable on both headphone outputs: HP1's lack of mono control is user-confirmed, and no HP2 mono mapping is currently known. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit. The app remembers the last selected panel and restores it on the next launch; the first launch defaults to MONITOR. If CueMix has not reported an output's initial state, the panel shows `— dB` or `?`; volume adjustments and mute toggles wait for known state, while explicit `mute`/`unmute` commands remain force commands.
+The **828-remote** program connects to CueMix 5's WebSocket. The Cargo package is named `remote-828` because Rust package names cannot start with a digit. With no command, it opens a compact, centered Ratatui output carousel for MONITORS (1-2), HEADPHONES #1, HEADPHONES #2, and the LINE OUT pairs 3-4, 5-6, 7-8, and 9-10, with a cyan partial-arc dB gauge inspired by the 828 front-panel output dial. The arc shows the volume setting; a centered vertical stereo VU meter replaces the unused input/output tabs and shows live levels on a provisional non-linear dB scale (−∞, −48, −24, −12, 0), with intentionally more display space for the higher dB ranges. Mute/Mono status is specific to the selected output. Use ←/→ to cycle through outputs; ↑/↓ adjusts the selected output when its trim is known; HP1 and HP2 use their confirmed trim mappings, `m` toggles mute for the selected output when its state is known, and `o` toggles MONITORS (1-2) mono/stereo. The UI marks MONO unavailable on both headphone outputs: HP1's lack of mono control is user-confirmed, and no HP2 mono mapping is currently known. Holding ↑/↓ accelerates in 250 ms repeats after the terminal reports key repeat, reaching 2/3/5 dB steps after 1/3/5 seconds; Shift+↑/↓ adjusts by 3 dB. Press `q` or Esc to quit. The app remembers the last selected panel and restores it on the next launch; the first launch defaults to MONITORS (1-2). If CueMix has not reported an output's initial state, the panel shows `— dB` or `?`; volume adjustments and mute toggles wait for known state, while explicit `mute`/`unmute` commands remain force commands.
 
 The `dB = -trim` mapping was empirically confirmed by the user for MONITOR on their 828. The user confirmed the HP1 trim IDs `1388000f`/`1388000b` and HP2 IDs `1388000d`/`13880009`, including paired writes. The headphone dB relationship remains provisional. These are observations, not an official MOTU protocol specification.
 
@@ -34,7 +34,7 @@ mise run control -- trace --events
 
 The interface and command-line messages support English, French, Spanish, and German (English is the fallback). Language is autodetected using `LC_ALL`, then `LC_MESSAGES`, then `LANG`; locale suffixes such as `fr_CA.UTF-8` are normalized. On first startup, the app creates `~/.config/remote-828.toml` with the language setting commented out, so system autodetection remains active. Existing `remote-28.toml` files are renamed automatically if the new file does not exist. To force a language, uncomment `language = "fr"` or set it to `en`, `es`, or `de`. A missing or unsupported setting leaves autodetection in effect.
 
-In the panel picker, press Space to toggle outputs, Enter to save the selection, and Esc to cancel. The selected outputs are stored in the same config file, and arrow-key navigation cycles only through them. At least one output must remain enabled. The equivalent config setting is `outputs = ["monitor", "headphones1"]`; valid identifiers are `monitor`, `headphones1`, and `headphones2`.
+In the panel picker, press Space to toggle outputs, Enter to save the selection, and Esc to cancel. The selected outputs are stored in the same config file, and arrow-key navigation cycles only through them. At least one output must remain enabled. The equivalent config setting is `outputs = ["monitors12", "headphones1"]`; valid identifiers are `monitors12`, `headphones1`, `headphones2`, `line34`, `line56`, `line78`, and `line910`. Each LINE OUT pair has one volume control. Only 3-4 has a verified mute control. If the two channels differ, press `=` on that panel to align both to the quieter level before using the arrow keys.
 
 Press `t` to open the color-theme picker. Use ↑/↓ to preview MOTU Midnight, Dracula, Nord, Gruvbox Dark, and Tokyo Night on the full interface; Enter saves the selection as `theme = "nord"` in `~/.config/remote-828.toml`, while Esc cancels.
 
@@ -45,11 +45,11 @@ Lancez CueMix, puis `cargo run -- serve` (les options de connexion CueMix habitu
 **Attention : le volume après écriture est une estimation, pas une confirmation du matériel.** Il peut différer du volume réel ; les commandes relatives suivantes utilisent cette estimation. Un contrôle externe peut entrer en concurrence avec le serveur et son changement peut être écrasé. Vérifiez le matériel, notamment avant une augmentation du volume.
 
 ```sh
-curl -X POST http://127.0.0.1:8280/volume/monitor \
+curl -X POST http://127.0.0.1:8280/volume/monitors12 \
   -H 'Content-Type: application/json' -d '{"db":-3}'
 ```
 
-Les sorties sont `monitor`, `headphones1` et `headphones2`. Pour `POST` (variation relative), `db` est un entier non nul de -100 à 100 : positif pour augmenter, négatif pour diminuer. Le réglage est borné entre -100 et 0 dB. Les requêtes sont traitées en série ; tant que CueMix n’a pas transmis le volume initial de la sortie, le serveur répond 409 (`unknown_volume`) sans écrire. Une réponse 200 contient `status` (`sent` ou `limit`) et le `trim` estimé (atténuation positive en dB). `sent` signifie seulement que les trames ont été envoyées, pas que le matériel a confirmé le réglage. La conversion en dB des casques reste provisoire.
+Les sorties sont `monitors12`, `headphones1`, `headphones2`, `line34`, `line56`, `line78` et `line910`. Pour `POST` (variation relative), `db` est un entier non nul de -100 à 100 : positif pour augmenter, négatif pour diminuer. Le réglage est borné entre -100 et 0 dB. Le minimum s’affiche comme `-∞` ; l’API conserve la valeur numérique `-100` (trim 100). Une variation relative de -100 dB reste un nombre. Les requêtes sont traitées en série ; tant que CueMix n’a pas transmis le volume initial de la sortie, le serveur répond 409 (`unknown_volume`) sans écrire. Une réponse 200 contient `status` (`sent` ou `limit`) et le `trim` estimé (atténuation positive en dB). `sent` signifie seulement que les trames ont été envoyées, pas que le matériel a confirmé le réglage. La conversion en dB des casques reste provisoire.
 
 Pour un potentiomètre, `PUT` fixe une **cible absolue** en dB (entier de -100 à 0, où 0 est le maximum). Par exemple, uniquement si le casque est actuellement **plus fort** que -60 dB :
 
@@ -62,13 +62,24 @@ Le serveur conserve la dernière cible d’une suite de `PUT` déjà en attente 
 
 Il n’y a pas de temporisation : des requêtes successives attendant chacune leur réponse ne sont pas regroupées. Côté télécommande, gardez une seule requête en vol et, pendant son envoi, retenez uniquement la dernière position à transmettre ensuite. Cela évite aussi qu’une ancienne cible arrive après la dernière.
 
+**Sorties LINE OUT** : le serveur écrit la même atténuation sur les deux canaux de la paire, sans conserver d’écart. Les identifiants ci-dessous proviennent des changements observés après l’initialisation de CueMix ; leur ordre ne présume pas du câblage gauche/droite.
+
+| Paire | Cible API | Paramètres de volume |
+|---|---|---|
+| 3-4 | `line34` | `13880001`, `13880003` |
+| 5-6 | `line56` | `13880005`, `13880007` |
+| 7-8 | `line78` | `13880006`, `13880004` |
+| 9-10 | `line910` | `13880002`, `13880000` |
+
+Aucune écriture au démarrage. Si les deux niveaux sont connus mais différents, la TUI affiche les deux niveaux : appuyez sur `=` pour aligner les deux sorties sur la plus faible. L’API accepte alors les consignes absolues (`PUT` ou `set`) mais refuse les variations relatives. Vérifiez les deux niveaux avant de choisir la cible : elle peut augmenter le volume de l’un des canaux. Tant qu’un niveau manque, aucune écriture n’est possible. Dans la TUI, `m` commande le mute de la paire 3-4 uniquement (`04040002`, 1 = muet, 0 = actif). Le mono et les vumètres des sorties LINE OUT ne sont pas confirmés.
+
 Pour chaque casque, les deux canaux doivent d’abord avoir chacun une valeur connue et identique ; sinon le serveur refuse le réglage avec 409 (`unknown_volume`). Après un envoi réussi, les deux canaux sont estimés à la valeur demandée, sans attendre d’écho : les requêtes suivantes restent possibles. Les événements reçus ultérieurement actualisent l’estimation ; si les canaux diffèrent, les réglages sont refusés jusqu’à ce qu’ils concordent. Les événements ne sont pas corrélés aux écritures et ne constituent pas une confirmation. Les messages CueMix déjà disponibles sont traités avant les requêtes, mais un changement externe peut survenir après cette lecture et avant l’écriture : l’estimation peut alors être périmée et écraser ce changement. Un flux continu de messages peut retarder les requêtes. En cas d’échec ou de délai d’écriture dépassé (deux secondes pour l’ensemble des trames, y compris les réponses Pong), ou de déconnexion CueMix, le serveur s’arrête ; une écriture peut avoir été partiellement ou entièrement reçue, notamment sur un casque. Une réponse d’erreur n’est pas garantie : vérifiez le matériel avant de le relancer. Une requête annulée avant son traitement est ignorée ; une annulation après le début du traitement n’annule pas l’écriture.
 
 Le serveur refuse tout en-tête `Origin` et exige `Host: localhost:8280` ou `Host: 127.0.0.1:8280` (403 sinon). Réponses possibles aussi : 400 pour une valeur invalide, 404 pour une sortie inconnue, 503 en cas d’indisponibilité.
 
 ### Piloter le volume par WebSocket
 
-Le même processus `serve` accepte aussi `ws://127.0.0.1:8280/ws`. Une connexion cliente suffit pour les trois sorties. REST et WebSocket partagent la file de commandes, l’estimation du volume et la connexion vers CueMix. Les restrictions `Host` et `Origin` restent en vigueur : utilisez un client natif sans en-tête `Origin`, pas une page web.
+Le même processus `serve` accepte aussi `ws://127.0.0.1:8280/ws`. Une connexion cliente suffit pour les sept sorties. REST et WebSocket partagent la file de commandes, l’estimation du volume et la connexion vers CueMix. Les restrictions `Host` et `Origin` restent en vigueur : utilisez un client natif sans en-tête `Origin`, pas une page web.
 
 Envoyez un objet JSON par message texte. Choisissez un `id` entier non négatif distinct par commande en attente. Il permet de reconnaître la réponse du serveur, pas de corréler une écriture avec un événement matériel.
 
@@ -94,10 +105,10 @@ Les réponses sur `/ws` sont destinées au demandeur. Une réponse `sent` ne con
 Avec le serveur lancé, exécutez `mise run ws:watch` dans un autre terminal. Le client ouvre dix connexions en lecture seule à `ws://127.0.0.1:8280/ws/watch`. Il affiche une ligne par message, sans modifier le volume. Changez un réglage dans CueMix ou via REST ou WebSocket. Arrêtez le client avec Ctrl-C.
 
 ```text
-[WS 01] {"monitor":-42,"headphones1":null,"headphones2":-61}
+[WS 01] {"monitors12":-42,"headphones1":null,"headphones2":-61,"line34":-45,"line56":-30,"line78":null,"line910":-50}
 ```
 
-Chaque connexion reçoit immédiatement les trois volumes en dB, puis les changements des valeurs publiées. Une sortie reste à `null` jusqu’à sa première valeur cohérente. Si ses canaux divergent ensuite, `/ws/watch` conserve la dernière valeur cohérente sans bloquer les autres sorties. Cette valeur peut donc devenir obsolète ; le serveur refuse toujours les commandes sur cette sortie tant que les canaux divergent. Après une commande, la valeur est estimée. En rafale, un observateur lent peut manquer des valeurs intermédiaires. Les dix connexions partagent toujours la seule connexion du serveur à CueMix.
+Chaque connexion reçoit immédiatement les sept volumes en dB, puis les changements des valeurs publiées. Une sortie reste à `null` jusqu’à sa première valeur cohérente. Si ses canaux divergent ensuite, `/ws/watch` conserve la dernière valeur cohérente sans bloquer les autres sorties. Cette valeur peut donc devenir obsolète ; les commandes relatives sont refusées tant que les canaux divergent. Après une commande, la valeur est estimée. En rafale, un observateur lent peut manquer des valeurs intermédiaires. Les dix connexions partagent toujours la seule connexion du serveur à CueMix.
 
 ### Journaux du serveur
 

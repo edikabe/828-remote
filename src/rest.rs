@@ -64,6 +64,15 @@ enum Volume {
     Absolute(i16),
 }
 
+impl std::fmt::Display for Volume {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Relative(db) => write!(f, "adjust db={db}"),
+            Self::Absolute(db) => write!(f, "set db={}", crate::format_db(db)),
+        }
+    }
+}
+
 type Request = (OutputSource, Volume, oneshot::Sender<Reply>);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -107,16 +116,8 @@ async fn guard(request: HttpRequest, next: Next) -> Result<Response, StatusCode>
 
 #[derive(Default)]
 struct Tracking {
-    invalid: [bool; 3],
+    invalid: [bool; OutputSource::ALL.len()],
     channels: [[Option<u8>; 2]; 2],
-}
-
-fn index(source: OutputSource) -> usize {
-    match source {
-        OutputSource::Monitor => 0,
-        OutputSource::Headphones1 => 1,
-        OutputSource::Headphones2 => 2,
-    }
 }
 
 impl Tracking {
@@ -144,12 +145,20 @@ impl Tracking {
                     1
                 },
             ),
+            Event::LineTrim(source, _, v) => {
+                let invalid = &mut self.invalid[source.index()];
+                if !*invalid {
+                    *invalid = v > MAX_OUTPUT_TRIM;
+                    apply_event(state, event);
+                }
+                return;
+            }
             _ => {
                 apply_event(state, event);
                 return;
             }
         };
-        let i = index(source);
+        let i = source.index();
         if self.invalid[i] {
             return;
         }
@@ -210,13 +219,12 @@ fn failure(status: StatusCode, message: &'static str) -> Reply {
 }
 
 async fn enqueue(tx: &mpsc::Sender<Request>, output: &str, action: Action, db: i16) -> Pending {
-    let source = match output {
-        "monitor" => OutputSource::Monitor,
-        "headphones1" => OutputSource::Headphones1,
-        "headphones2" => OutputSource::Headphones2,
-        _ => return Err(failure(StatusCode::NOT_FOUND, "unknown_output")),
+    let Some(source) = OutputSource::ALL
+        .into_iter()
+        .find(|source| source.id() == output)
+    else {
+        return Err(failure(StatusCode::NOT_FOUND, "unknown_output"));
     };
-    log::debug!("API: {action:?} {source:?} db={db}");
     let max = i16::from(MAX_OUTPUT_TRIM);
     let volume = match action {
         Action::Adjust if db != 0 && (-max..=max).contains(&db) => Volume::Relative(db),
@@ -224,6 +232,7 @@ async fn enqueue(tx: &mpsc::Sender<Request>, output: &str, action: Action, db: i
         _ => return Err(failure(StatusCode::BAD_REQUEST, "invalid_db")),
     };
     let (reply, rx) = oneshot::channel();
+    log::debug!("API: {source:?} {volume}");
     tx.send((source, volume, reply))
         .await
         .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "disconnected"))?;
@@ -250,19 +259,35 @@ where
     S: Sink<Message> + Unpin,
     S::Error: Error + 'static,
 {
-    let i = index(source);
-    let Some(trim) = state
-        .output(source)
-        .trim
-        .filter(|&trim| i == 0 || tracking.channels[i - 1] == [Some(trim); 2])
-    else {
-        return Ok((
-            StatusCode::CONFLICT,
-            ResultBody {
-                status: "unknown_volume",
-                trim: None,
-            },
-        ));
+    let headphones = matches!(
+        source,
+        OutputSource::Headphones1 | OutputSource::Headphones2
+    );
+    let trim = state.output(source).trim;
+    let trim = if source.is_line() {
+        let channels = state.line_channels(source);
+        match (volume, channels) {
+            (Volume::Absolute(target), [Some(left), Some(right)])
+                if left != right && left <= MAX_OUTPUT_TRIM && right <= MAX_OUTPUT_TRIM =>
+            {
+                // Base the adjustment on a channel that must change so both frames are sent.
+                let base = if i16::from(left) == -target {
+                    right
+                } else {
+                    left
+                };
+                state.output_mut(source).trim = Some(base);
+                Some(base)
+            }
+            _ => trim.filter(|&v| channels == [Some(v); 2]),
+        }
+    } else if headphones {
+        trim.filter(|&v| tracking.channels[source.index() - 1] == [Some(v); 2])
+    } else {
+        trim
+    };
+    let Some(trim) = trim else {
+        return Ok(failure(StatusCode::CONFLICT, "unknown_volume"));
     };
     let db = match volume {
         Volume::Relative(delta) => delta,
@@ -279,8 +304,8 @@ where
     };
     match tokio::time::timeout(WRITE_TIMEOUT, send_command(socket, state, command)).await {
         Ok(Ok(action)) => {
-            if action.is_some() && index(source) > 0 {
-                tracking.channels[index(source) - 1] = [state.output(source).trim; 2];
+            if action.is_some() && headphones {
+                tracking.channels[source.index() - 1] = [state.output(source).trim; 2];
             }
             Ok((
                 StatusCode::OK,
@@ -296,9 +321,13 @@ where
         }
         result => {
             log::error!("CueMix: écriture échouée ou délai dépassé");
-            state.output_mut(source).trim = None;
-            if index(source) > 0 {
-                tracking.channels[index(source) - 1] = [None; 2];
+            if source.is_line() {
+                state.clear_line(source);
+            } else {
+                state.output_mut(source).trim = None;
+                if headphones {
+                    tracking.channels[source.index() - 1] = [None; 2];
+                }
             }
             Err(match result {
                 Ok(Err(error)) => error,
@@ -320,13 +349,13 @@ where
     S::Error: Error + 'static,
 {
     if reply.is_closed() {
-        log::debug!("CueMix: {source:?} {volume:?} annulé avant traitement");
+        log::debug!("CueMix: {source:?} {volume} annulé avant traitement");
         return Ok(());
     }
     match execute(socket, state, tracking, source, volume).await {
         Ok(result) => {
             log::debug!(
-                "CueMix: résultat {source:?} {volume:?} status={} trim={:?}",
+                "CueMix: résultat {source:?} {volume} status={} trim={:?}",
                 result.1.status,
                 result.1.trim
             );
@@ -334,7 +363,7 @@ where
             Ok(())
         }
         Err(_) => {
-            log::error!("CueMix: résultat {source:?} {volume:?} status=write_failed");
+            log::error!("CueMix: résultat {source:?} {volume} status=write_failed");
             let _ = reply.send((
                 StatusCode::SERVICE_UNAVAILABLE,
                 ResultBody {
@@ -363,7 +392,7 @@ fn latest_target(
                 *deferred = Some(next);
                 break;
             }
-            log::debug!("CueMix: {:?} {:?} status=superseded", current.0, current.1);
+            log::debug!("CueMix: {:?} {} status=superseded", current.0, current.1);
             let _ = current.2.send((
                 StatusCode::OK,
                 ResultBody {
@@ -473,6 +502,13 @@ mod tests {
     use super::*;
     use futures_util::sink;
 
+    pub(super) const LINE_PAIRS: [(OutputSource, u8, u8); 4] = [
+        (OutputSource::Line34, 1, 3),
+        (OutputSource::Line56, 5, 7),
+        (OutputSource::Line78, 6, 4),
+        (OutputSource::Line910, 2, 0),
+    ];
+
     #[test]
     fn host_and_origin_are_restricted() {
         let mut headers = HeaderMap::new();
@@ -512,11 +548,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn headphones_require_equal_channels_and_latest_matching_events() {
+    async fn stereo_adjustments_require_equal_channels_and_latest_matching_events() {
         for (source, a, b) in [
             (OutputSource::Headphones1, 0x0f, 0x0b),
             (OutputSource::Headphones2, 0x0d, 0x09),
-        ] {
+        ]
+        .into_iter()
+        .chain(LINE_PAIRS)
+        {
             let mut state = ControlState::default();
             // Even pre-populated state cannot stand in for two channel events.
             state.output_mut(source).trim = Some(20);
@@ -600,6 +639,69 @@ mod tests {
                 .status,
                 "sent"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn line_set_aligns_both_channels_then_adjusts_without_echo() {
+        for (source, a, b) in LINE_PAIRS {
+            for target in [20, 21, 30] {
+                let mut state = ControlState::default();
+                let mut tracking = Tracking::default();
+                let mut frames = Vec::new();
+                let mut socket = sink::unfold((), |(), frame: Message| {
+                    frames.push(frame);
+                    std::future::ready(Ok::<_, std::io::Error>(()))
+                });
+                tracking.event(&mut state, &[0x13, 0x88, 0, a, 20]);
+                let set = Volume::Absolute(-i16::from(target));
+                let (_, result) = execute(&mut socket, &mut state, &mut tracking, source, set)
+                    .await
+                    .unwrap();
+                assert_eq!(result.status, "unknown_volume");
+                tracking.event(&mut state, &[0x13, 0x88, 0, b, 21]);
+                for (volume, status) in [
+                    (set, "sent"),
+                    (set, "unchanged"),
+                    (Volume::Relative(1), "sent"),
+                ] {
+                    let (_, result) =
+                        execute(&mut socket, &mut state, &mut tracking, source, volume)
+                            .await
+                            .unwrap();
+                    assert_eq!(result.status, status);
+                }
+                assert_eq!(state.line_channels(source), [Some(target - 1); 2]);
+                assert_eq!(
+                    frames,
+                    [target, target - 1]
+                        .into_iter()
+                        .flat_map(|trim| [a, b]
+                            .map(|id| Message::binary(vec![0x13, 0x88, 0, id, 0, 1, trim])))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn line_invalid_channel_blocks_alignment() {
+        for (source, a, b) in LINE_PAIRS {
+            let mut state = ControlState::default();
+            let mut tracking = Tracking::default();
+            for (id, value) in [(a, 20), (b, 21), (a, 101), (a, 20)] {
+                tracking.event(&mut state, &[0x13, 0x88, 0, id, value]);
+            }
+            let (_, result) = execute(
+                &mut sink::drain::<Message>(),
+                &mut state,
+                &mut tracking,
+                source,
+                Volume::Absolute(-30),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.status, "unknown_volume");
         }
     }
 
@@ -690,32 +792,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_second_headphone_frame_invalidates_state() {
-        let mut state = ControlState::default();
-        let mut tracking = Tracking::default();
-        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0f, 20]);
-        tracking.event(&mut state, &[0x13, 0x88, 0, 0x0b, 20]);
-        let socket = sink::unfold(0, |count, _: Message| async move {
-            if count == 0 {
-                Ok(count + 1)
-            } else {
-                Err(std::io::Error::other("write failed"))
-            }
-        });
-        tokio::pin!(socket);
-        assert!(
-            execute(
-                &mut socket,
-                &mut state,
-                &mut tracking,
-                OutputSource::Headphones1,
-                Volume::Relative(1)
-            )
-            .await
-            .is_err()
-        );
-        assert_eq!(state.headphones1.trim, None);
-        assert_eq!(tracking.channels[0], [None; 2]);
+    async fn failed_second_stereo_frame_invalidates_state() {
+        for (source, a, b, right, volume) in [(
+            OutputSource::Headphones1,
+            0x0f,
+            0x0b,
+            20,
+            Volume::Relative(1),
+        )]
+        .into_iter()
+        .chain(LINE_PAIRS.map(|(source, a, b)| (source, a, b, 21, Volume::Absolute(-20))))
+        {
+            let mut state = ControlState::default();
+            let mut tracking = Tracking::default();
+            tracking.event(&mut state, &[0x13, 0x88, 0, a, 20]);
+            tracking.event(&mut state, &[0x13, 0x88, 0, b, right]);
+            let socket = sink::unfold(0, |count, _: Message| async move {
+                if count == 0 {
+                    Ok(count + 1)
+                } else {
+                    Err(std::io::Error::other("write failed"))
+                }
+            });
+            tokio::pin!(socket);
+            assert!(
+                execute(&mut socket, &mut state, &mut tracking, source, volume)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(state.output(source).trim, None);
+            assert_eq!(tracking.channels[0], [None; 2]);
+            assert_eq!(state.line_channels, [[None; 2]; 4]);
+        }
     }
 
     #[tokio::test]
@@ -783,7 +891,7 @@ mod tests {
         for db in [-101, 1] {
             let (status, _) = adjust(
                 Method::PUT,
-                Path("monitor".into()),
+                Path("monitors12".into()),
                 State(tx.clone()),
                 Json(Adjustment { db }),
             )
@@ -815,7 +923,7 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = adjust(
             Method::POST,
-            Path("monitor".into()),
+            Path("monitors12".into()),
             State(tx),
             Json(Adjustment { db: 101 }),
         )

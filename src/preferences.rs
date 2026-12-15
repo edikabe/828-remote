@@ -40,21 +40,11 @@ fn state_directory_from(
         .or_else(|| home.map(|path| path.join(".local").join("state").join(APP_DIRECTORY)))
 }
 
-fn source_identifier(source: OutputSource) -> &'static str {
-    match source {
-        OutputSource::Monitor => "monitor",
-        OutputSource::Headphones1 => "headphones1",
-        OutputSource::Headphones2 => "headphones2",
-    }
-}
-
 fn parse_source_identifier(value: &str) -> Option<OutputSource> {
-    match value.trim() {
-        "monitor" => Some(OutputSource::Monitor),
-        "headphones1" => Some(OutputSource::Headphones1),
-        "headphones2" => Some(OutputSource::Headphones2),
-        _ => None,
-    }
+    let value = value.trim();
+    OutputSource::ALL
+        .into_iter()
+        .find(|source| source.id() == value)
 }
 
 fn load_from(path: &std::path::Path) -> Option<OutputSource> {
@@ -90,7 +80,7 @@ pub fn remove_legacy_theme() -> io::Result<()> {
 }
 
 fn save_to(path: &std::path::Path, source: OutputSource) -> io::Result<()> {
-    save_text_to(path, source_identifier(source))
+    save_text_to(path, source.id())
 }
 
 fn save_text_to(path: &std::path::Path, value: &str) -> io::Result<()> {
@@ -145,11 +135,7 @@ mod tests {
 
     #[test]
     fn persists_each_output_selection() {
-        for source in [
-            OutputSource::Monitor,
-            OutputSource::Headphones1,
-            OutputSource::Headphones2,
-        ] {
+        for source in OutputSource::ALL {
             let path = temporary_preference_path();
             save_to(&path, source).unwrap();
             assert_eq!(load_from(&path), Some(source));

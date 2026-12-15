@@ -9,6 +9,9 @@ pub const PARAMETER_ID_HEADPHONES_1_MUTE: [u8; 4] = [0x04, 0x04, 0, 0x0a];
 pub const PARAMETER_ID_HEADPHONES_2_TRIM: [[u8; 4]; 2] =
     [[0x13, 0x88, 0, 0x0d], [0x13, 0x88, 0, 0x09]];
 pub const PARAMETER_ID_HEADPHONES_2_MUTE: [u8; 4] = [0x04, 0x04, 0, 0x0c];
+pub const PARAMETER_ID_LINE_34_MUTE: [u8; 4] = [0x04, 0x04, 0, 0x02];
+// Trace order identifies the pair, not physical left/right.
+const LINE_TRIM_IDS: [[u8; 2]; 4] = [[1, 3], [5, 7], [6, 4], [2, 0]];
 pub const WRITE_FRAME_HEADER: [u8; 2] = [0, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,16 +30,22 @@ pub enum Event {
     Headphones1Mute(u8),
     Headphones2Trim(u8),
     Headphones2Mute(u8),
+    Line34Mute(u8),
+    LineTrim(OutputSource, usize, u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolError {
+    UnsupportedMute(OutputSource),
     UnsupportedMono(OutputSource),
 }
 
 impl std::fmt::Display for ProtocolError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::UnsupportedMute(source) => {
+                write!(formatter, "mute non disponible pour {}", source.label())
+            }
             Self::UnsupportedMono(source) => {
                 write!(formatter, "mono non disponible pour {}", source.label())
             }
@@ -55,18 +64,15 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             source: OutputSource::Monitor,
             trim,
         } => Ok(vec![encode_frame(PARAMETER_ID_MONITOR_TRIM, trim)]),
-        ControlAction::SetVolume {
-            source: OutputSource::Headphones1,
-            trim,
-        } => Ok(PARAMETER_ID_HEADPHONES_1_TRIM
-            .map(|id| encode_frame(id, trim))
-            .to_vec()),
-        ControlAction::SetVolume {
-            source: OutputSource::Headphones2,
-            trim,
-        } => Ok(PARAMETER_ID_HEADPHONES_2_TRIM
-            .map(|id| encode_frame(id, trim))
-            .to_vec()),
+        ControlAction::SetVolume { source, trim } => {
+            let ids = match source {
+                OutputSource::Headphones1 => PARAMETER_ID_HEADPHONES_1_TRIM,
+                OutputSource::Headphones2 => PARAMETER_ID_HEADPHONES_2_TRIM,
+                _ => LINE_TRIM_IDS[source.index() - OutputSource::Line34.index()]
+                    .map(|id| [0x13, 0x88, 0, id]),
+            };
+            Ok(ids.into_iter().map(|id| encode_frame(id, trim)).collect())
+        }
         ControlAction::SetMute {
             source: OutputSource::Monitor,
             muted,
@@ -88,6 +94,14 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             PARAMETER_ID_HEADPHONES_2_MUTE,
             u8::from(muted),
         )]),
+        ControlAction::SetMute {
+            source: OutputSource::Line34,
+            muted,
+        } => Ok(vec![encode_frame(
+            PARAMETER_ID_LINE_34_MUTE,
+            u8::from(muted),
+        )]),
+        ControlAction::SetMute { source, .. } => Err(ProtocolError::UnsupportedMute(source)),
         ControlAction::SetMono {
             source: OutputSource::Monitor,
             mono,
@@ -95,10 +109,7 @@ pub fn encode_action(action: ControlAction) -> Result<Vec<Vec<u8>>, ProtocolErro
             PARAMETER_ID_MONITOR_MONO,
             u8::from(mono),
         )]),
-        ControlAction::SetMono {
-            source: source @ (OutputSource::Headphones1 | OutputSource::Headphones2),
-            ..
-        } => Err(ProtocolError::UnsupportedMono(source)),
+        ControlAction::SetMono { source, .. } => Err(ProtocolError::UnsupportedMono(source)),
     }
 }
 
@@ -125,9 +136,15 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         PARAMETER_ID_MONITOR_MONO => Some(Event::MonitorMono(value)),
         PARAMETER_ID_MONITOR_MUTE => Some(Event::MonitorMute(value)),
         PARAMETER_ID_HEADPHONES_1_MUTE => Some(Event::Headphones1Mute(value)),
+        PARAMETER_ID_LINE_34_MUTE => Some(Event::Line34Mute(value)),
         PARAMETER_ID_HEADPHONES_2_MUTE => Some(Event::Headphones2Mute(value)),
         id if PARAMETER_ID_HEADPHONES_1_TRIM.contains(&id) => Some(Event::Headphones1Trim(value)),
         id if PARAMETER_ID_HEADPHONES_2_TRIM.contains(&id) => Some(Event::Headphones2Trim(value)),
+        [0x13, 0x88, 0, channel_id] => LINE_TRIM_IDS.iter().enumerate().find_map(|(i, ids)| {
+            let channel = ids.iter().position(|&id| id == channel_id)?;
+            let source = OutputSource::ALL[OutputSource::Line34.index() + i];
+            Some(Event::LineTrim(source, channel, value))
+        }),
         _ => None,
     }
 }
@@ -253,6 +270,64 @@ mod tests {
                 mono: true,
             }),
             Err(ProtocolError::UnsupportedMono(OutputSource::Headphones2))
+        );
+    }
+
+    #[test]
+    fn lines_write_equal_trims_and_decode_channels_separately() {
+        for (source, ids) in [
+            (OutputSource::Line34, [1, 3]),
+            (OutputSource::Line56, [5, 7]),
+            (OutputSource::Line78, [6, 4]),
+            (OutputSource::Line910, [2, 0]),
+        ] {
+            assert_eq!(
+                encode_action(ControlAction::SetVolume { source, trim: 32 }).unwrap(),
+                ids.map(|id| vec![0x13, 0x88, 0, id, 0, 1, 32])
+            );
+            for (channel, id) in ids.into_iter().enumerate() {
+                assert_eq!(
+                    decode_event(&[0x13, 0x88, 0, id, 33]),
+                    Some(Event::LineTrim(source, channel, 33))
+                );
+            }
+            if source != OutputSource::Line34 {
+                assert_eq!(
+                    encode_action(ControlAction::SetMute {
+                        source,
+                        muted: true
+                    }),
+                    Err(ProtocolError::UnsupportedMute(source))
+                );
+                assert_eq!(
+                    encode_action(ControlAction::SetMono { source, mono: true }),
+                    Err(ProtocolError::UnsupportedMono(source))
+                );
+            }
+        }
+        assert_eq!(decode_event(&[0x13, 0x88, 0, 8, 33]), None);
+    }
+
+    #[test]
+    fn line34_mute_is_supported_but_not_mono() {
+        let source = OutputSource::Line34;
+        for value in [1, 0] {
+            assert_eq!(
+                decode_event(&[4, 4, 0, 2, value]),
+                Some(Event::Line34Mute(value))
+            );
+            assert_eq!(
+                encode_action(ControlAction::SetMute {
+                    source,
+                    muted: value == 1
+                })
+                .unwrap(),
+                vec![vec![4, 4, 0, 2, 0, 1, value]]
+            );
+        }
+        assert_eq!(
+            encode_action(ControlAction::SetMono { source, mono: true }),
+            Err(ProtocolError::UnsupportedMono(source))
         );
     }
 

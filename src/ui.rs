@@ -57,12 +57,11 @@ pub fn draw(
 
     let wide = area.width >= 78 && area.height >= 18;
     let multiline_legend = notice.is_none() && area.width < 43;
-    let footer_height = if notice.is_some() || area.width >= 100 {
+    let footer_height = if notice.is_some() {
         3
-    } else if area.width < 43 {
-        6
     } else {
-        5
+        (command_legend(area.width.min(100), source, locale).len() as u16 + 2)
+            .min(area.height.saturating_sub(6))
     };
     let max_height = if wide {
         18
@@ -96,7 +95,9 @@ pub fn draw(
         state.trim.map(|trim| -i16::from(trim)),
         colors,
     );
-    if wide {
+    if !source.has_mute_mapping() && !source.supports_mono() {
+        draw_front_display(frame, body, source, state.trim, state.meter, locale, colors);
+    } else if wide {
         draw_wide_body(frame, body, source, state, locale, colors);
     } else {
         draw_narrow_body(frame, body, source, state, locale, colors);
@@ -107,7 +108,7 @@ pub fn draw(
 pub fn draw_source_picker(
     frame: &mut Frame<'_>,
     selected: OutputSource,
-    enabled: [bool; 3],
+    enabled: [bool; OutputSource::ALL.len()],
     locale: Locale,
     theme: Theme,
 ) {
@@ -115,7 +116,8 @@ pub fn draw_source_picker(
     let colors = theme.palette();
     let area = frame.area();
     let width = 48.min(area.width);
-    let height = 9.min(area.height);
+    let height = (OutputSource::ALL.len() as u16 + 2).min(area.height);
+    let scroll = (selected.index() as u16 + 3).saturating_sub(height);
     let popup = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
@@ -123,30 +125,28 @@ pub fn draw_source_picker(
         height,
     );
     frame.render_widget(Clear, popup);
-    let items = [
-        OutputSource::Monitor,
-        OutputSource::Headphones1,
-        OutputSource::Headphones2,
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, source)| {
-        let marker = if source == selected { "▶ " } else { "  " };
-        let checkbox = if enabled[index] { "[x]" } else { "[ ]" };
-        Line::from(Span::styled(
-            format!("{marker}{checkbox} {}", source.label()),
-            if source == selected {
-                Style::default()
-                    .fg(colors.accent)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(colors.text)
-            },
-        ))
-    })
-    .collect::<Vec<_>>();
+    let items = OutputSource::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let marker = if source == selected { "▶ " } else { "  " };
+            let checkbox = if enabled[index] { "[x]" } else { "[ ]" };
+            Line::from(Span::styled(
+                format!("{marker}{checkbox} {}", source.label()),
+                if source == selected {
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(colors.text)
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(items).block(panel_block(tr(locale, "PICKER_HELP"), colors)),
+        Paragraph::new(items)
+            .scroll((scroll, 0))
+            .block(panel_block(tr(locale, "PICKER_HELP"), colors)),
         popup,
     );
 }
@@ -208,7 +208,10 @@ pub fn draw_theme_picker(frame: &mut Frame<'_>, selected: Theme, locale: Locale)
 }
 
 fn format_db_label(db: Option<i16>) -> String {
-    db.map_or_else(|| "— dB".to_owned(), |value| format!("{value} dB"))
+    db.map_or_else(
+        || "— dB".to_owned(),
+        |value| format!("{} dB", crate::format_db(value)),
+    )
 }
 
 fn draw_header(
@@ -385,12 +388,13 @@ fn draw_front_display(
         .direction(LayoutDirection::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .areas(inner);
-    draw_carousel_heading(frame, title, locale, colors);
+    let has_meter = !source.is_line();
+    draw_carousel_heading(frame, title, locale, colors, has_meter);
     if display_content.height < 4 {
         return;
     }
     // shortcut: hide the vertical meter below 36 display columns or 6 rows, when the pair no longer fits
-    let (gauge, meter_area) = if inner.width >= 36 && display_content.height >= 6 {
+    let (gauge, meter_area) = if has_meter && inner.width >= 36 && display_content.height >= 6 {
         let [gauge, meter] = Layout::default()
             .direction(LayoutDirection::Horizontal)
             .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -584,18 +588,30 @@ fn volume_arc_progress(trim: Option<u8>) -> Option<f64> {
     trim.map(|value| 1.0 - f64::from(value) / 100.0)
 }
 
-fn draw_carousel_heading(frame: &mut Frame<'_>, area: Rect, locale: Locale, colors: Palette) {
-    let [output, meter] = Layout::default()
-        .direction(LayoutDirection::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-        .areas(area);
-    for (area, label) in [(output, tr(locale, "VOLUME")), (meter, "VU")] {
+fn draw_carousel_heading(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    locale: Locale,
+    colors: Palette,
+    has_meter: bool,
+) {
+    let mut heading = |area, label: &'static str| {
         frame.render_widget(
             Paragraph::new(label)
                 .alignment(Alignment::Center)
                 .style(Style::default().fg(colors.text).bg(colors.selected_tab)),
             area,
         );
+    };
+    if has_meter {
+        let [output, meter] = Layout::default()
+            .direction(LayoutDirection::Horizontal)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .areas(area);
+        heading(output, tr(locale, "VOLUME"));
+        heading(meter, "VU");
+    } else {
+        heading(area, tr(locale, "VOLUME"));
     }
 }
 
@@ -604,6 +620,10 @@ fn display_channel_label(source: OutputSource) -> &'static str {
         OutputSource::Monitor => "1-2",
         OutputSource::Headphones1 => "1",
         OutputSource::Headphones2 => "2",
+        OutputSource::Line34 => "3-4",
+        OutputSource::Line56 => "5-6",
+        OutputSource::Line78 => "7-8",
+        OutputSource::Line910 => "9-10",
     }
 }
 
@@ -721,6 +741,12 @@ fn available_controls(source: OutputSource, locale: Locale) -> Vec<&'static str>
         controls.push("O Mono");
     }
     controls.push(match locale {
+        Locale::Fr => "Espace Sorties",
+        Locale::Es => "Espacio Salidas",
+        Locale::De => "Leertaste Ausgänge",
+        Locale::En => "Space Outputs",
+    });
+    controls.push(match locale {
         Locale::Fr => "T Thèmes",
         Locale::Es => "T Temas",
         Locale::De => "T Themen",
@@ -806,12 +832,7 @@ fn draw_too_small(
     colors: Palette,
 ) {
     let db = state.trim.map(|trim| -i16::from(trim));
-    let mute = if source.has_mute_mapping() {
-        switch_label(state.muted, locale)
-    } else {
-        tr(locale, "N/D")
-    };
-    let mono = switch_label(state.mono, locale);
+
     let db_label = format_db_label(db);
     let help_or_notice = match notice {
         Some(message) => Line::from(Span::styled(
@@ -840,20 +861,22 @@ fn draw_too_small(
             Style::default().fg(colors.muted_text),
         )),
     };
-    let mut lines = vec![
-        Line::from(vec![
-            Span::styled(source.label(), Style::default().fg(colors.text)),
-            Span::raw("  "),
-            Span::styled(
-                db_label,
-                Style::default()
-                    .fg(colors.green)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(format!("{} {mute}", tr(locale, "MUET"))),
-    ];
+    let mut lines = vec![Line::from(vec![
+        Span::styled(source.label(), Style::default().fg(colors.text)),
+        Span::raw("  "),
+        Span::styled(
+            db_label,
+            Style::default()
+                .fg(colors.green)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ])];
+    if source.has_mute_mapping() {
+        let mute = switch_label(state.muted, locale);
+        lines.push(Line::from(format!("{} {mute}", tr(locale, "MUET"))));
+    }
     if source.supports_mono() {
+        let mono = switch_label(state.mono, locale);
         lines.push(Line::from(format!("{} {mono}", tr(locale, "MONO"))));
     }
     lines.push(help_or_notice);
@@ -972,8 +995,8 @@ mod tests {
             .draw(|frame| {
                 draw_source_picker(
                     frame,
-                    OutputSource::Headphones2,
-                    [false, true, true],
+                    OutputSource::Line910,
+                    [false, true, true, true, false, true, true],
                     Locale::Fr,
                     Theme::default(),
                 )
@@ -986,9 +1009,13 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(text.contains("[ ] MONITOR"));
+        assert!(text.contains("[ ] MONITORS (1-2)"));
         assert!(text.contains("[x] HEADPHONES #1"));
         assert!(text.contains("[x] HEADPHONES #2"));
+        assert!(text.contains("[x] LINE OUT 3-4"));
+        assert!(text.contains("[ ] LINE OUT 5-6"));
+        assert!(text.contains("[x] LINE OUT 7-8"));
+        assert!(text.contains("▶ [x] LINE OUT 9-10"));
         assert!(text.contains("Espace"));
     }
 
@@ -1033,11 +1060,7 @@ mod tests {
     #[test]
     fn command_legend_fits_the_footer_at_responsive_widths() {
         for locale in [Locale::En, Locale::Fr, Locale::Es, Locale::De] {
-            for source in [
-                OutputSource::Monitor,
-                OutputSource::Headphones1,
-                OutputSource::Headphones2,
-            ] {
+            for source in OutputSource::ALL {
                 for width in [34, 43, 56, 65, 86, 100] {
                     let lines = command_legend(width, source, locale);
                     assert!(!lines.is_empty());
@@ -1064,12 +1087,20 @@ mod tests {
     #[test]
     fn medium_width_layout_shows_the_complete_command_legend() {
         let text = rendered_text(65, 24, OutputSource::Monitor, OutputState::default());
+        for width in [34, 43, 65, 100] {
+            let text = rendered_text(width, 24, OutputSource::Monitor, OutputState::default());
+            assert!(
+                text.contains("Espace Sorties"),
+                "missing space shortcut at width {width}: {text}"
+            );
+        }
         for control in [
             "←/→ Sortie",
             "↑/↓ Volume",
             "Maj+↑/↓ ±3 dB",
             "M Muet",
             "O Mono",
+            "Espace Sorties",
             "Q Quitter",
         ] {
             assert!(text.contains(control), "missing legend item: {control}");
@@ -1122,7 +1153,7 @@ mod tests {
         };
         assert_eq!(row_with("828 REMOTE"), 6);
         assert_eq!(row_with("ÉCRAN 828"), 9);
-        assert_eq!(row_with("COMMANDES"), 21);
+        assert_eq!(row_with("COMMANDES"), 20);
     }
 
     #[test]
@@ -1223,15 +1254,15 @@ mod tests {
         let quiet = rendered_text(100, 30, OutputSource::Headphones1, state(100));
         let unknown = rendered_text(100, 30, OutputSource::Monitor, OutputState::default());
 
-        for label in ["ÉCRAN 828", "VU", "MONITOR", "0 dB", "1-2"] {
+        for label in ["ÉCRAN 828", "VU", "MONITORS (1-2)", "0 dB", "1-2"] {
             assert!(
                 loud.contains(label),
                 "missing front-display element: {label}"
             );
         }
-        assert!(quiet.contains("-100 dB"));
+        assert!(!quiet.contains("-100 dB"));
         assert_eq!(quiet.matches("HEADPHONES #1").count(), 1);
-        assert_eq!(quiet.matches("-100 dB").count(), 1);
+        assert_eq!(quiet.matches("-∞ dB").count(), 1);
         assert!(unknown.contains("— dB"));
         assert_eq!(volume_arc_progress(Some(0)), Some(1.0));
         assert_eq!(volume_arc_progress(Some(100)), Some(0.0));
@@ -1249,6 +1280,36 @@ mod tests {
                 .count()
         };
         assert!(cyan_cells(&full_arc) > cyan_cells(&empty_arc));
+    }
+
+    #[test]
+    fn line_pairs_show_volume_without_mono_or_meter_and_only_line34_has_mute() {
+        let state = OutputState {
+            trim: Some(32),
+            meter: Some([64, 128]),
+            ..OutputState::default()
+        };
+        for source in [
+            OutputSource::Line34,
+            OutputSource::Line56,
+            OutputSource::Line78,
+            OutputSource::Line910,
+        ] {
+            for (width, height) in [(100, 30), (56, 20), (30, 8)] {
+                let text = rendered_text(width, height, source, state);
+                assert!(text.contains(source.label()));
+                assert!(text.contains("-32 dB"));
+                let upper = text.to_uppercase();
+                assert_eq!(
+                    upper.contains("MUET"),
+                    source == OutputSource::Line34,
+                    "{text}"
+                );
+                for label in ["MONO", "VU"] {
+                    assert!(!upper.contains(label), "{label} shown at {width}x{height}");
+                }
+            }
+        }
     }
 
     #[test]

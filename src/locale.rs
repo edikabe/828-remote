@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::theme::Theme;
+use crate::{command::OutputSource, theme::Theme};
 
 const CONFIG_FILE: &str = "remote-828.toml";
 const LEGACY_CONFIG_FILE: &str = "remote-28.toml";
@@ -56,7 +56,7 @@ impl Locale {
             Err(error) => return Err(error),
         };
         file.write_all(
-            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitor\", \"headphones1\", \"headphones2\"]\n# Theme is selected with t in the app; available: motu-midnight, dracula, nord, gruvbox-dark, tokyo-night.\n",
+            b"# Language: en, fr, es, or de. If unset, the system language is used.\n# language = \"fr\"\n# Outputs to show and cycle through. Uncomment and edit to customize.\n# outputs = [\"monitors12\", \"headphones1\", \"headphones2\", \"line34\", \"line56\", \"line78\", \"line910\"]\n# Theme is selected with t in the app; available: motu-midnight, dracula, nord, gruvbox-dark, tokyo-night.\n",
         )
     }
     pub fn ensure_config_file() -> io::Result<()> {
@@ -71,7 +71,7 @@ impl Locale {
         }
         Ok(())
     }
-    pub fn enabled_outputs(contents: &str) -> Option<[bool; 3]> {
+    pub fn enabled_outputs(contents: &str) -> Option<[bool; OutputSource::ALL.len()]> {
         let mut lines = contents.lines();
         let mut value = lines
             .find(|line| {
@@ -89,23 +89,19 @@ impl Locale {
             value.push_str(lines.next()?.split('#').next()?.trim());
         }
         let value = value.trim().strip_prefix('[')?.strip_suffix(']')?;
-        let mut enabled = [false; 3];
+        let mut enabled = [false; OutputSource::ALL.len()];
         for item in value.split(',') {
-            match item
-                .trim()
-                .trim_matches(['"', '\''])
-                .to_ascii_lowercase()
-                .as_str()
+            let id = item.trim().trim_matches(['"', '\'']);
+            if let Some(source) = OutputSource::ALL
+                .into_iter()
+                .find(|source| source.id().eq_ignore_ascii_case(id))
             {
-                "monitor" => enabled[0] = true,
-                "headphones1" => enabled[1] = true,
-                "headphones2" => enabled[2] = true,
-                _ => {}
+                enabled[source.index()] = true;
             }
         }
         enabled.iter().any(|value| *value).then_some(enabled)
     }
-    pub fn load_enabled_outputs() -> [bool; 3] {
+    pub fn load_enabled_outputs() -> [bool; OutputSource::ALL.len()] {
         let home = env::var_os("HOME")
             .or_else(|| env::var_os("USERPROFILE"))
             .filter(|home| !home.is_empty())
@@ -113,7 +109,7 @@ impl Locale {
         Self::config_path(home.as_deref())
             .and_then(|path| fs::read_to_string(path).ok())
             .and_then(|contents| Self::enabled_outputs(&contents))
-            .unwrap_or([true; 3])
+            .unwrap_or([true; OutputSource::ALL.len()])
     }
     pub fn theme_from_config(contents: &str) -> Option<Theme> {
         for line in contents.lines() {
@@ -170,7 +166,10 @@ impl Locale {
         }
         Ok(())
     }
-    pub fn save_enabled_outputs_at(path: &Path, enabled: [bool; 3]) -> io::Result<()> {
+    pub fn save_enabled_outputs_at(
+        path: &Path,
+        enabled: [bool; OutputSource::ALL.len()],
+    ) -> io::Result<()> {
         if !enabled.iter().any(|value| *value) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -182,12 +181,10 @@ impl Locale {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(error),
         };
-        let names = ["monitor", "headphones1", "headphones2"];
-        let list = names
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| enabled[*index])
-            .map(|(_, name)| format!("\"{name}\""))
+        let list = OutputSource::ALL
+            .into_iter()
+            .filter(|source| enabled[source.index()])
+            .map(|source| format!("\"{}\"", source.id()))
             .collect::<Vec<_>>()
             .join(", ");
         let setting = format!("outputs = [{list}]");
@@ -234,7 +231,7 @@ impl Locale {
         }
         write_config_at(path, &contents)
     }
-    pub fn save_enabled_outputs(enabled: [bool; 3]) -> io::Result<()> {
+    pub fn save_enabled_outputs(enabled: [bool; OutputSource::ALL.len()]) -> io::Result<()> {
         let home = env::var_os("HOME")
             .or_else(|| env::var_os("USERPROFILE"))
             .filter(|home| !home.is_empty())
@@ -533,6 +530,15 @@ impl Locale {
                 ],
             ),
             (
+                "ALIGN_LINE",
+                [
+                    "{PAIR}: {L} / {R} dB | = align at {DB} dB",
+                    "{PAIR}: {L} / {R} dB | = aligner à {DB} dB",
+                    "{PAIR}: {L} / {R} dB | = igualar a {DB} dB",
+                    "{PAIR}: {L} / {R} dB | = beide auf {DB} dB",
+                ],
+            ),
+            (
                 "UNKNOWN_VOLUME",
                 [
                     "Volume for {SOURCE} is unknown; waiting for CueMix.",
@@ -589,10 +595,10 @@ impl Locale {
             (
                 "UNEXPECTED_MONITOR_VALUE",
                 [
-                    "Unexpected MONITOR value: {VALUE}",
-                    "Valeur inattendue pour MONITOR : {VALUE}",
-                    "Valor inesperado de MONITOR: {VALUE}",
-                    "Unerwarteter MONITOR-Wert: {VALUE}",
+                    "Unexpected {SOURCE} value: {VALUE}",
+                    "Valeur inattendue pour {SOURCE} : {VALUE}",
+                    "Valor inesperado de {SOURCE}: {VALUE}",
+                    "Unerwarteter Wert für {SOURCE}: {VALUE}",
                 ],
             ),
             (
@@ -758,7 +764,7 @@ mod tests {
     }
     #[test]
     fn parses_and_persists_selected_themes_without_losing_other_settings() {
-        let source = "language = \"de\"\noutputs = [\"monitor\"]\n";
+        let source = "language = \"de\"\noutputs = [\"monitors12\"]\n";
         let id = NEXT_CONFIG.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir()
             .join(format!("remote-828-theme-{}-{id}", std::process::id()))
@@ -770,7 +776,7 @@ mod tests {
         let saved = fs::read_to_string(&path).unwrap();
         assert_eq!(
             saved,
-            "language = \"de\"\noutputs = [\"monitor\"]\ntheme = \"nord\"\n"
+            "language = \"de\"\noutputs = [\"monitors12\"]\ntheme = \"nord\"\n"
         );
         assert_eq!(Locale::theme_from_config(&saved), Some(Theme::Nord));
         Locale::save_theme_at(&path, Theme::Dracula).unwrap();
@@ -782,11 +788,20 @@ mod tests {
 
     #[test]
     fn parses_and_persists_enabled_outputs_without_losing_language_setting() {
-        let source = "language = \"de\"\noutputs = [\n  \"monitor\",\n  \"headphones2\",\n]\n";
-        assert_eq!(Locale::enabled_outputs(source), Some([true, false, true]));
+        let source = "language = \"de\"\noutputs = [\n  \"monitors12\",\n  \"headphones2\",\n]\n";
         assert_eq!(
-            Locale::enabled_outputs("outputs = [\n  \"monitor\",\n  \"headphones1\",\n]\n"),
-            Some([true, true, false])
+            Locale::enabled_outputs(source),
+            Some([true, false, true, false, false, false, false])
+        );
+        assert_eq!(
+            Locale::enabled_outputs("outputs = [\n  \"monitors12\",\n  \"headphones1\",\n]\n"),
+            Some([true, true, false, false, false, false, false])
+        );
+        assert_eq!(
+            Locale::enabled_outputs(
+                r#"outputs = ["monitors12", "headphones1", "headphones2", "line34"]"#
+            ),
+            Some([true, true, true, true, false, false, false])
         );
         assert_eq!(Locale::enabled_outputs("outputs = []"), None);
 
@@ -797,14 +812,18 @@ mod tests {
             .join("remote-828.toml");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, source).unwrap();
-        Locale::save_enabled_outputs_at(&path, [false, true, true]).unwrap();
+        Locale::save_enabled_outputs_at(&path, [false, true, true, true, true, true, true])
+            .unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         assert_eq!(
             saved,
-            "language = \"de\"\noutputs = [\"headphones1\", \"headphones2\"]\n"
+            "language = \"de\"\noutputs = [\"headphones1\", \"headphones2\", \"line34\", \"line56\", \"line78\", \"line910\"]\n"
         );
-        assert_eq!(Locale::enabled_outputs(&saved), Some([false, true, true]));
-        assert!(Locale::save_enabled_outputs_at(&path, [false; 3]).is_err());
+        assert_eq!(
+            Locale::enabled_outputs(&saved),
+            Some([false, true, true, true, true, true, true])
+        );
+        assert!(Locale::save_enabled_outputs_at(&path, [false; 7]).is_err());
         fs::remove_dir_all(path.ancestors().nth(2).unwrap()).unwrap();
     }
 

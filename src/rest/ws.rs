@@ -1,4 +1,4 @@
-use super::{Action, Request, ResultBody, WRITE_TIMEOUT, enqueue, failure, resolve};
+use super::{Action, OutputSource, Request, ResultBody, WRITE_TIMEOUT, enqueue, failure, resolve};
 use axum::{
     extract::{
         State,
@@ -17,32 +17,32 @@ use tokio::{
 const MAX_IN_FLIGHT: usize = 32;
 const MAX_BYTES: usize = 4096;
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
-pub(super) struct Volumes {
-    monitor: Option<i16>,
-    headphones1: Option<i16>,
-    headphones2: Option<i16>,
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Volumes([Option<i16>; OutputSource::ALL.len()]);
+
+impl Serialize for Volumes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(
+            OutputSource::ALL
+                .into_iter()
+                .map(|source| (source.id(), self.0[source.index()])),
+        )
+    }
 }
 
 impl From<&super::ControlState> for Volumes {
     fn from(state: &super::ControlState) -> Self {
-        let db = |trim: u8| -i16::from(trim);
-        Self {
-            monitor: state.monitor.trim.map(db),
-            headphones1: state.headphones1.trim.map(db),
-            headphones2: state.headphones2.trim.map(db),
-        }
+        Self(OutputSource::ALL.map(|source| state.output(source).trim.map(|trim| -i16::from(trim))))
     }
 }
 
 impl Volumes {
     pub(super) fn update(&mut self, state: &super::ControlState) -> bool {
         let previous = *self;
-        let current = Self::from(state);
         // CueMix reports stereo channels separately; keep the last coherent display value.
-        self.monitor = current.monitor.or(self.monitor);
-        self.headphones1 = current.headphones1.or(self.headphones1);
-        self.headphones2 = current.headphones2.or(self.headphones2);
+        for (last, current) in self.0.iter_mut().zip(Self::from(state).0) {
+            *last = current.or(*last);
+        }
         *self != previous
     }
 }
@@ -151,7 +151,7 @@ async fn client(mut socket: WebSocket, tx: mpsc::Sender<Request>) {
 #[cfg(test)]
 mod tests {
     use super::{Request, WRITE_TIMEOUT, mpsc, timeout};
-    use crate::rest::{OutputSource, Volume, latest_target, router};
+    use crate::rest::{OutputSource, Volume, latest_target, router, tests::LINE_PAIRS};
     use futures_util::{SinkExt, StreamExt};
     use serde_json::{Value, json};
     use tokio::net::{TcpListener, TcpStream};
@@ -201,19 +201,30 @@ mod tests {
         let mut volumes = super::Volumes::from(&state);
         tracking.event(&mut state, &[0x13, 0x88, 0, 0x0d, 96]);
         assert!(!volumes.update(&state));
-        assert_eq!(volumes.headphones2, None);
+        assert_eq!(volumes.0[OutputSource::Headphones2.index()], None);
         tracking.event(&mut state, &[0x13, 0x88, 0, 0x09, 96]);
         assert!(volumes.update(&state));
         tracking.event(&mut state, &[0x13, 0x88, 0, 0x0d, 97]);
         assert!(!volumes.update(&state));
         state.monitor.trim = Some(19);
         assert!(volumes.update(&state));
-        assert_eq!(volumes.monitor, Some(-19));
-        assert_eq!(volumes.headphones2, Some(-96));
+        assert_eq!(volumes.0[OutputSource::Monitor.index()], Some(-19));
+        assert_eq!(volumes.0[OutputSource::Headphones2.index()], Some(-96));
         assert_eq!(state.headphones2.trim, None);
         tracking.event(&mut state, &[0x13, 0x88, 0, 0x09, 97]);
         assert!(volumes.update(&state));
-        assert_eq!(volumes.headphones2, Some(-97));
+        assert_eq!(volumes.0[OutputSource::Headphones2.index()], Some(-97));
+
+        for (source, a, b) in LINE_PAIRS {
+            tracking.event(&mut state, &[0x13, 0x88, 0, a, 42]);
+            assert!(!volumes.update(&state));
+            tracking.event(&mut state, &[0x13, 0x88, 0, b, 42]);
+            assert!(volumes.update(&state));
+            tracking.event(&mut state, &[0x13, 0x88, 0, a, 43]);
+            assert!(!volumes.update(&state));
+            assert_eq!(volumes.0[source.index()], Some(-42));
+            assert_eq!(state.output(source).trim, None);
+        }
     }
 
     #[tokio::test]
@@ -227,17 +238,21 @@ mod tests {
             let mut client = connect_async(req).await.unwrap().0;
             assert_eq!(
                 reply(&mut client).await,
-                json!({"monitor":null,"headphones1":null,"headphones2":null})
+                json!({"monitors12":null,"headphones1":null,"headphones2":null,"line34":null,"line56":null,"line78":null,"line910":null})
             );
             clients.push(client);
         }
         let mut state = crate::command::ControlState::default();
         state.headphones2.trim = Some(61);
+        for ((source, _, _), trim) in LINE_PAIRS.into_iter().zip([42, 43, 44, 45]) {
+            state.observe_line(source, 0, trim);
+            state.observe_line(source, 1, trim);
+        }
         updates.send_replace(super::Volumes::from(&state));
         for client in &mut clients {
             assert_eq!(
                 reply(client).await,
-                json!({"monitor":null,"headphones1":null,"headphones2":-61})
+                json!({"monitors12":null,"headphones1":null,"headphones2":-61,"line34":-42,"line56":-43,"line78":-44,"line910":-45})
             );
         }
         assert!(rx.try_recv().is_err());
@@ -263,8 +278,13 @@ mod tests {
         for (id, action, output, db) in [
             (1, "set", "headphones2", -61),
             (2, "set", "headphones2", -60),
-            (3, "adjust", "monitor", 1),
+            (3, "adjust", "monitors12", 1),
             (4, "adjust", "headphones1", -1),
+            (5, "set", "line34", -42),
+            (6, "adjust", "line34", 2),
+            (7, "adjust", "line56", 2),
+            (8, "adjust", "line78", 2),
+            (9, "adjust", "line910", 2),
         ] {
             client
                 .send(Message::text(
@@ -273,9 +293,9 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // Withhold all replies until all four commands have reached the manager.
+        // Withhold all replies until all commands have reached the manager.
         timeout(WRITE_TIMEOUT, async {
-            while rx.len() < 4 {
+            while rx.len() < 9 {
                 tokio::task::yield_now().await;
             }
         })
@@ -293,11 +313,23 @@ mod tests {
             (source, volume),
             (OutputSource::Monitor, Volume::Relative(1))
         ));
-        let (source, volume, mut last) = rx.recv().await.unwrap();
+        let (source, volume, _hp) = rx.recv().await.unwrap();
         assert!(matches!(
             (source, volume),
             (OutputSource::Headphones1, Volume::Relative(-1))
         ));
+        let (source, volume, _set) = rx.recv().await.unwrap();
+        assert!(matches!(
+            (source, volume),
+            (OutputSource::Line34, Volume::Absolute(-42))
+        ));
+        let mut pending = Vec::new();
+        for (expected, _, _) in LINE_PAIRS {
+            let (source, volume, reply) = rx.recv().await.unwrap();
+            assert_eq!(source, expected);
+            assert!(matches!(volume, Volume::Relative(2)));
+            pending.push(reply);
+        }
         drop(next);
         assert!(
             send.send((
@@ -322,7 +354,9 @@ mod tests {
             json!({"id":3,"status":"disconnected","trim":null})
         );
         client.close(None).await.unwrap();
-        timeout(WRITE_TIMEOUT, last.closed()).await.unwrap();
+        for mut reply in pending {
+            timeout(WRITE_TIMEOUT, reply.closed()).await.unwrap();
+        }
         assert!(matches!(client.next().await, Some(Ok(Message::Close(_)))));
     }
 
@@ -332,12 +366,12 @@ mod tests {
         for frame in [
             Message::binary(vec![1]),
             Message::text("{"),
-            Message::text(r#"{"id":1,"action":{"set":null},"output":"monitor","db":0}"#),
-            Message::text("[1,\"set\",\"monitor\",0]"),
-            Message::text(r#"{"action":"set","output":"monitor","db":0}"#),
-            Message::text(r#"{"id":-1,"action":"set","output":"monitor","db":0}"#),
-            Message::text(r#"{"id":1,"action":"subscribe","output":"monitor","db":0}"#),
-            Message::text(r#"{"id":1,"action":"set","output":"monitor","db":0,"extra":1}"#),
+            Message::text(r#"{"id":1,"action":{"set":null},"output":"monitors12","db":0}"#),
+            Message::text("[1,\"set\",\"monitors12\",0]"),
+            Message::text(r#"{"action":"set","output":"monitors12","db":0}"#),
+            Message::text(r#"{"id":-1,"action":"set","output":"monitors12","db":0}"#),
+            Message::text(r#"{"id":1,"action":"subscribe","output":"monitors12","db":0}"#),
+            Message::text(r#"{"id":1,"action":"set","output":"monitors12","db":0,"extra":1}"#),
         ] {
             client.send(frame).await.unwrap();
             assert_eq!(
@@ -345,7 +379,7 @@ mod tests {
                 json!({"id":null,"status":"invalid_payload","trim":null})
             );
         }
-        for (output, status) in [("monitor", "invalid_db"), ("bad", "unknown_output")] {
+        for (output, status) in [("monitors12", "invalid_db"), ("monitor", "unknown_output")] {
             client
                 .send(Message::text(
                     json!({"id":u64::MAX,"action":"adjust","output":output,"db":0}).to_string(),
