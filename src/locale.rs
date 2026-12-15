@@ -532,10 +532,10 @@ impl Locale {
             (
                 "ALIGN_LINE",
                 [
-                    "{PAIR}: {L} / {R} dB | = align at {DB} dB",
-                    "{PAIR}: {L} / {R} dB | = aligner à {DB} dB",
-                    "{PAIR}: {L} / {R} dB | = igualar a {DB} dB",
-                    "{PAIR}: {L} / {R} dB | = beide auf {DB} dB",
+                    "{PAIR}: {L} / {R} dB | [A] align at {DB} dB",
+                    "{PAIR}: {L} / {R} dB | [A] aligner à {DB} dB",
+                    "{PAIR}: {L} / {R} dB | [A] igualar a {DB} dB",
+                    "{PAIR}: {L} / {R} dB | [A] beide auf {DB} dB",
                 ],
             ),
             (

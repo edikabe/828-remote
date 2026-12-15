@@ -56,7 +56,7 @@ fn decode_key(code: KeyCode, modifiers: KeyModifiers, source: OutputSource) -> O
                 1
             },
         })),
-        KeyCode::Char('=') if source.is_line() => {
+        KeyCode::Char('a' | 'A') if source.is_line() => {
             Some(KeyInput::Command(ControlCommand::AlignLine(source)))
         }
         KeyCode::Char('m' | 'M') if source.has_mute_mapping() => {
@@ -1316,11 +1316,11 @@ mod tests {
         );
         assert_eq!(
             notice(&state).as_deref(),
-            Some("3-4: -22 / -14 dB | = align at -22 dB")
+            Some("3-4: -22 / -14 dB | [A] align at -22 dB")
         );
         let source = OutputSource::Line34;
         let Some(KeyInput::Command(align)) =
-            decode_key(KeyCode::Char('='), KeyModifiers::NONE, source)
+            decode_key(KeyCode::Char('a'), KeyModifiers::NONE, source)
         else {
             panic!()
         };
@@ -1333,13 +1333,18 @@ mod tests {
         assert_eq!(align.apply(&mut state).unwrap(), None);
         assert_eq!(
             decode_key(
-                KeyCode::Char('='),
+                KeyCode::Char('a'),
                 KeyModifiers::NONE,
                 OutputSource::Monitor
             ),
             None
         );
         assert!(command_notice(&ControlState::default(), align, Locale::En).is_some());
+        assert_eq!(
+            alignment_hint(&ControlState::default(), source, Locale::En),
+            None
+        );
+        assert_eq!(alignment_hint(&state, source, Locale::En), None);
     }
 
     #[test]
