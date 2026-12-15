@@ -5,18 +5,47 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 #[tokio::test]
 async fn volume_commands_target_each_output() {
-    for (name, ids) in [
-        ("monitors12", vec![[0x13, 0x93, 0, 0]]),
+    for (name, initial_ids, output_ids) in [
+        (
+            "monitors12",
+            vec![[0x13, 0x93, 0, 0]],
+            vec![[0x13, 0x93, 0, 0]],
+        ),
         (
             "headphones1",
+            vec![[0x13, 0x88, 0, 15]],
             vec![[0x13, 0x88, 0, 15], [0x13, 0x88, 0, 11]],
         ),
-        ("headphones2", vec![[0x13, 0x88, 0, 13], [0x13, 0x88, 0, 9]]),
-        ("line34", vec![[0x13, 0x88, 0, 1], [0x13, 0x88, 0, 3]]),
-        ("line56", vec![[0x13, 0x88, 0, 5], [0x13, 0x88, 0, 7]]),
-        ("line78", vec![[0x13, 0x88, 0, 6], [0x13, 0x88, 0, 4]]),
-        ("line910", vec![[0x13, 0x88, 0, 2], [0x13, 0x88, 0, 0]]),
-        ("line12", vec![[0x13, 0x88, 0, 12], [0x13, 0x88, 0, 8]]),
+        (
+            "headphones2",
+            vec![[0x13, 0x88, 0, 13]],
+            vec![[0x13, 0x88, 0, 13], [0x13, 0x88, 0, 9]],
+        ),
+        (
+            "line34",
+            vec![[0x13, 0x88, 0, 1], [0x13, 0x88, 0, 3]],
+            vec![[0x13, 0x88, 0, 1], [0x13, 0x88, 0, 3]],
+        ),
+        (
+            "line56",
+            vec![[0x13, 0x88, 0, 5], [0x13, 0x88, 0, 7]],
+            vec![[0x13, 0x88, 0, 5], [0x13, 0x88, 0, 7]],
+        ),
+        (
+            "line78",
+            vec![[0x13, 0x88, 0, 6], [0x13, 0x88, 0, 4]],
+            vec![[0x13, 0x88, 0, 6], [0x13, 0x88, 0, 4]],
+        ),
+        (
+            "line910",
+            vec![[0x13, 0x88, 0, 2], [0x13, 0x88, 0, 0]],
+            vec![[0x13, 0x88, 0, 2], [0x13, 0x88, 0, 0]],
+        ),
+        (
+            "line12",
+            vec![[0x13, 0x88, 0, 12], [0x13, 0x88, 0, 8]],
+            vec![[0x13, 0x88, 0, 12], [0x13, 0x88, 0, 8]],
+        ),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -32,12 +61,12 @@ async fn volume_commands_target_each_output() {
             .unwrap()
             .unwrap();
         let mut ws = accept_async(socket).await.unwrap();
-        for id in &ids {
+        for id in &initial_ids {
             ws.send(Message::Binary([id.as_slice(), &[20]].concat().into()))
                 .await
                 .unwrap();
         }
-        for id in &ids {
+        for id in &output_ids {
             let msg = timeout(Duration::from_secs(5), ws.next())
                 .await
                 .unwrap()
