@@ -363,12 +363,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Mode::Command(
         ControlCommand::SetMute { source, .. } | ControlCommand::ToggleMute(source),
     ) = mode
+        && !source.has_mute_mapping()
     {
-        if !source.has_mute_mapping() {
-            return Err(command::CommandError::UnsupportedMute(source)
-                .to_string()
-                .into());
-        }
+        return Err(command::CommandError::UnsupportedMute(source)
+            .to_string()
+            .into());
     }
     if matches!(mode, Mode::Rest) {
         log::set_logger(&rest::ServerLogger).map_err(|_| "Cannot initialize server logger")?;

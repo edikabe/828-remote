@@ -5,6 +5,27 @@ rust = "1.100.1"
 description = "Compile le contrôleur MOTU"
 run = "cargo build"
 
+[tasks.format]
+description = "Formate le code Rust"
+run = "cargo fmt --all"
+
+[tasks."format:check"]
+description = "Vérifie le formatage du code Rust"
+run = "cargo fmt --all -- --check"
+
+[tasks.lint]
+description = "Exécute Clippy sur toutes les cibles et fonctionnalités"
+run = "cargo clippy --all-targets --all-features -- -D warnings"
+
+[tasks.test]
+description = "Exécute tous les tests"
+run = "cargo test --all-targets --all-features"
+
+[tasks.check]
+description = "Vérifie le formatage, lint, tests et compilation"
+depends = ["format:check", "lint", "test", "build"]
+run = "true"
+
 [tasks.release]
 description = "Compile en release et installe le binaire dans ~/.local/bin"
 run = "cargo build --release && mkdir -p \"$HOME/.local/bin\" && install -m 755 target/release/remote-828 \"$HOME/.local/bin/remote-828\""
