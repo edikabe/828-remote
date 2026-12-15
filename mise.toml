@@ -12,22 +12,132 @@ run = "cargo build --release && mkdir -p \"$HOME/.local/bin\" && install -m 755 
 [tasks.control]
 description = "Lance 828 Remote (ex. mise run control -- up)"
 run = "cargo run --"
+usage = '''
+flag "--host <host>" help="Hôte CueMix" global=#true
+flag "--port <port>" help="Port CueMix" global=#true
+flag "--serial <serial>" help="Numéro de série" global=#true
+flag "-h --help" help="Afficher l’aide" global=#true
+cmd "interactive" help="Ouvrir l’interface interactive"
+cmd "trace" help="Afficher les trames ou événements WebSocket" {
+  flag "--raw" help="Afficher les trames brutes"
+  flag "--events" help="Afficher les événements candidats"
+}
+cmd "up" help="Augmenter le volume" {
+  flag "--output <output>" help="Sortie à régler" {
+    choices "monitors12" "headphones1" "headphones2" "line12" "line34" "line56" "line78" "line910"
+  }
+}
+cmd "down" help="Baisser le volume" {
+  flag "--output <output>" help="Sortie à régler" {
+    choices "monitors12" "headphones1" "headphones2" "line12" "line34" "line56" "line78" "line910"
+  }
+}
+cmd "mute" help="Couper le son" {
+  flag "--output <output>" help="Sortie à couper" {
+    choices "monitors12" "headphones1" "headphones2" "line34"
+  }
+}
+cmd "unmute" help="Rétablir le son" {
+  flag "--output <output>" help="Sortie à rétablir" {
+    choices "monitors12" "headphones1" "headphones2" "line34"
+  }
+}
+cmd "toggle-mute" help="Activer ou désactiver le muet" {
+  flag "--output <output>" help="Sortie à régler" {
+    choices "monitors12" "headphones1" "headphones2" "line34"
+  }
+}
+cmd "mono-on" help="Activer le mono"
+cmd "mono-off" help="Désactiver le mono"
+cmd "toggle-mono" help="Activer ou désactiver le mono"
+cmd "serve" help="Démarrer l’API locale" {
+  flag "--no-logs" help="Désactiver les journaux"
+  flag "--log-level <level>" help="Niveau de journalisation" {
+    choices "off" "error" "warn" "info" "debug" "trace"
+  }
+}
+'''
+
+[tasks."server:install"]
+description = "Installe et démarre le LaunchAgent du serveur (MOTU_SERIAL ou MOTU_WS_URL requis)"
+depends = ["release"]
+run = "python3 scripts/launchd_server.py install"
+
+[tasks."server:start"]
+description = "Démarre le LaunchAgent du serveur"
+run = "python3 scripts/launchd_server.py start"
+
+[tasks."server:stop"]
+description = "Arrête et désactive le LaunchAgent jusqu’au prochain start"
+run = "python3 scripts/launchd_server.py stop"
+
+[tasks."server:restart"]
+description = "Redémarre le LaunchAgent du serveur"
+run = "python3 scripts/launchd_server.py restart"
+
+[tasks."server:status"]
+description = "Affiche l’état du LaunchAgent du serveur"
+run = "python3 scripts/launchd_server.py status"
+
+[tasks."server:uninstall"]
+description = "Arrête et désinstalle le LaunchAgent du serveur"
+run = "python3 scripts/launchd_server.py uninstall"
 
 [tasks."rest:once"]
 description = "Une requête volume : POST|PUT sortie dB"
 run = "bash scripts/rest-volume.sh once"
+usage = '''
+arg "<method>" help="Méthode HTTP" {
+  choices "POST" "PUT"
+}
+arg "<output>" help="Sortie" {
+  choices "monitors12" "headphones1" "headphones2" "line34" "line56" "line78" "line910"
+}
+arg "<db>" help="Décibels (PUT : -100 à 0 ; POST : delta non nul de -100 à 100)"
+'''
 
 [tasks."rest:loop"]
 description = "Volume en boucle : POST sortie delta répétitions [pause_ms] ou PUT sortie début fin [pause_ms]"
 run = "bash scripts/rest-volume.sh loop"
+usage = '''
+arg "<method>" help="POST variations répétées ou PUT balayage de volume" {
+  choices "POST" "PUT"
+}
+arg "<output>" help="Sortie" {
+  choices "monitors12" "headphones1" "headphones2" "line34" "line56" "line78" "line910"
+}
+arg "<db>" help="Delta POST ou début PUT, en dB"
+arg "<count-or-end>" help="Répétitions POST ou fin PUT, en dB"
+arg "[pause-ms]" help="Pause entre les requêtes (0–60000 ms)"
+'''
 
 [tasks."ws:once"]
 description = "Une commande WebSocket : set|adjust sortie dB"
 run = "cargo run --quiet --example ws-volume -- once"
+usage = '''
+arg "<action>" help="Fixer ou ajuster le volume" {
+  choices "set" "adjust"
+}
+arg "<output>" help="Sortie" {
+  choices "monitors12" "headphones1" "headphones2" "line34" "line56" "line78" "line910"
+}
+arg "<db>" help="Volume cible set (-100 à 0) ou delta adjust (-100 à 100, non nul)"
+'''
 
 [tasks."ws:loop"]
 description = "WebSocket : set sortie début fin [pause_ms] ou adjust sortie delta répétitions [pause_ms]"
 run = "cargo run --quiet --example ws-volume -- loop"
+usage = '''
+arg "<action>" help="Balayer une cible ou répéter un ajustement" {
+  choices "set" "adjust"
+}
+arg "<output>" help="Sortie" {
+  choices "monitors12" "headphones1" "headphones2" "line34" "line56" "line78" "line910"
+}
+arg "<db>" help="Début set (-100 à 0) ou delta adjust (-100 à 100, non nul)"
+arg "<end-or-count>" help="Fin set ou répétitions adjust (1–100)"
+arg "[pause-ms]" help="Pause entre les commandes (0–60000 ms)"
+'''
 
 [tasks."ws:watch"]
 description = "Afficher les volumes reçus sur 10 connexions WebSocket en lecture seule"

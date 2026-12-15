@@ -133,6 +133,17 @@ Les journaux `REST`, `WS client`, `API` et `CueMix` vont sur la sortie d’erreu
 
 Même en `trace`, les journaux n’incluent ni l’URL CueMix, ni les en-têtes, ni les corps de requête bruts. Les écritures sont annoncées avant leur envoi et ne confirment pas leur réception par le matériel.
 
+### Lancer le serveur en arrière-plan avec launchd (macOS)
+
+Définissez un numéro de série réel ou une URL CueMix complète, puis installez l’agent. Cette tâche compile aussi le binaire release et l’installe dans `~/.local/bin` :
+
+```sh
+MOTU_SERIAL=VOTRE_SERIE mise run server:install
+# ou : MOTU_WS_URL='ws://127.0.0.1:1281/VOTRE_SERIE' mise run server:install
+```
+
+L’agent démarre aussitôt et sera chargé à la prochaine ouverture de session. Les variables `MOTU_*` présentes à l’installation sont enregistrées dans le plist ; relancez `server:install` pour les modifier. Gérez-le avec `mise run server:status`, `server:restart`, `server:stop`, `server:start` et `server:uninstall`. `stop` le désactive jusqu’à `start`. Les journaux sont dans `~/Library/Logs/remote-828/`. Le serveur ne redémarre pas automatiquement après une sortie en erreur : démarrez-le lorsque CueMix est prêt.
+
 ### Tester le volume avec Mise
 
 Démarrez `mise run control -- serve` dans un terminal. Dans un autre, choisissez **une** commande. Ces tests agissent sur la 828 : vérifiez le niveau de départ avant un `PUT`, qui peut augmenter le volume dès la première requête.
