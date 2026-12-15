@@ -5,6 +5,10 @@ rust = "1.100.1"
 description = "Compile le contrôleur MOTU"
 run = "cargo build"
 
+[tasks.release]
+description = "Compile en release et installe le binaire dans ~/.local/bin"
+run = "cargo build --release && mkdir -p \"$HOME/.local/bin\" && install -m 755 target/release/remote-828 \"$HOME/.local/bin/remote-828\""
+
 [tasks.control]
 description = "Lance 828 Remote (ex. mise run control -- up)"
 run = "cargo run --"

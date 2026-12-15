@@ -30,6 +30,8 @@ mise run control -- trace
 mise run control -- trace --events
 ```
 
+`mise run release` builds the optimized binary and installs it at `~/.local/bin/remote-828`.
+
 ## Runtime language
 
 The interface and command-line messages support English, French, Spanish, and German (English is the fallback). Language is autodetected using `LC_ALL`, then `LC_MESSAGES`, then `LANG`; locale suffixes such as `fr_CA.UTF-8` are normalized. On first startup, the app creates `~/.config/remote-828.toml` with the language setting commented out, so system autodetection remains active. Existing `remote-28.toml` files are renamed automatically if the new file does not exist. To force a language, uncomment `language = "fr"` or set it to `en`, `es`, or `de`. A missing or unsupported setting leaves autodetection in effect.
