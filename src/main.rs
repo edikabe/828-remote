@@ -582,7 +582,9 @@ fn format_parameter_event(data: &[u8], locale: locale::Locale) -> Option<String>
         Some(DeviceEvent::Headphones2Mute(_)) => {
             format!("{} PHONES #2", locale.text("MUTE_LABEL"))
         }
-        Some(DeviceEvent::Line34Mute(_)) => format!("{} LINE OUT 3-4", locale.text("MUTE_LABEL")),
+        Some(DeviceEvent::LineMute(source, _)) => {
+            format!("{} {}", locale.text("MUTE_LABEL"), source.label())
+        }
         Some(DeviceEvent::LineTrim(OutputSource::Line34, 0, _)) => {
             format!("{} LINE OUT 3", locale.text("VOLUME_LABEL"))
         }
@@ -676,7 +678,9 @@ fn apply_event(state: &mut ControlState, event: DeviceEvent) {
             state.headphones2.trim = Some(value)
         }
         DeviceEvent::Headphones2Mute(value) => update_switch(&mut state.headphones2.muted, value),
-        DeviceEvent::Line34Mute(value) => update_switch(&mut state.line34.muted, value),
+        DeviceEvent::LineMute(source, value) => {
+            update_switch(&mut state.output_mut(source).muted, value)
+        }
         DeviceEvent::LineTrim(source, channel, value) => state.observe_line(source, channel, value),
         _ => {}
     }
@@ -1220,7 +1224,13 @@ fn alignment_hint(state: &ControlState, source: OutputSource, locale: Locale) ->
     Some(
         locale
             .text("ALIGN_LINE")
-            .replace("{PAIR}", source.label().trim_start_matches("LINE OUT "))
+            .replace(
+                "{PAIR}",
+                source
+                    .label()
+                    .trim_start_matches("MAIN OUT ")
+                    .trim_start_matches("LINE OUT "),
+            )
             .replace("{L}", &db(left))
             .replace("{R}", &db(right))
             .replace("{DB}", &db(left.max(right))),
@@ -1297,26 +1307,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn line34_mute_follows_cuemix_and_keyboard() {
-        let source = OutputSource::Line34;
-        let mut state = ControlState::default();
-        let Some(KeyInput::Command(toggle)) =
-            decode_key(KeyCode::Char('m'), KeyModifiers::NONE, source)
-        else {
-            panic!()
-        };
-        assert!(command_notice(&state, toggle, Locale::En).is_some());
-        for value in [1, 0, 1, 0] {
-            apply_event(&mut state, decode_event(&[4, 4, 0, 2, value]).unwrap());
-            assert_eq!(state.line34.muted, Some(value == 1));
+    fn mapped_line_mutes_follow_cuemix_and_keyboard() {
+        for (source, id) in [
+            (OutputSource::Line12, 0),
+            (OutputSource::Line34, 2),
+            (OutputSource::Line56, 4),
+            (OutputSource::Line78, 6),
+            (OutputSource::Line910, 8),
+        ] {
+            let mut state = ControlState::default();
+            let Some(KeyInput::Command(toggle)) =
+                decode_key(KeyCode::Char('m'), KeyModifiers::NONE, source)
+            else {
+                panic!()
+            };
+            assert!(command_notice(&state, toggle, Locale::En).is_some());
+            for value in [1, 0, 1, 0] {
+                apply_event(&mut state, decode_event(&[4, 4, 0, id, value]).unwrap());
+                assert_eq!(state.output(source).muted, Some(value == 1));
+            }
+            assert_eq!(
+                toggle.apply(&mut state).unwrap(),
+                Some(ControlAction::SetMute {
+                    source,
+                    muted: true
+                })
+            );
         }
-        assert_eq!(
-            toggle.apply(&mut state).unwrap(),
-            Some(ControlAction::SetMute {
-                source,
-                muted: true
-            })
-        );
     }
 
     #[test]

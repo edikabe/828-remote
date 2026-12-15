@@ -97,6 +97,10 @@ async fn mute_targets_each_supported_output() {
         ("headphones1", [4, 4, 0, 10]),
         ("headphones2", [4, 4, 0, 12]),
         ("line34", [4, 4, 0, 2]),
+        ("line12", [4, 4, 0, 0]),
+        ("line56", [4, 4, 0, 4]),
+        ("line78", [4, 4, 0, 6]),
+        ("line910", [4, 4, 0, 8]),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -204,15 +208,8 @@ async fn toggle_mute_does_not_write_when_state_is_unknown() {
 }
 
 #[test]
-fn invalid_and_unsupported_outputs_are_rejected_before_connection() {
-    for (command, output) in [
-        ("up", "invalid"),
-        ("mute", "line56"),
-        ("unmute", "line78"),
-        ("mute", "line910"),
-        ("toggle-mute", "line56"),
-        ("mute", "line12"),
-    ] {
+fn invalid_outputs_are_rejected_before_connection() {
+    for (command, output) in [("up", "invalid")] {
         let result = Command::new(env!("CARGO_BIN_EXE_remote-828"))
             .args([command, "--output", output])
             .env("MOTU_WS_URL", "ws://127.0.0.1:1")
@@ -220,13 +217,6 @@ fn invalid_and_unsupported_outputs_are_rejected_before_connection() {
             .unwrap();
         assert!(!result.status.success());
         let error = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            error.contains(if output == "invalid" {
-                "Unknown output"
-            } else {
-                "mute non disponible"
-            }),
-            "{error}"
-        );
+        assert!(error.contains("Unknown output"), "{error}");
     }
 }

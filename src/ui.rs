@@ -1039,7 +1039,7 @@ mod tests {
         assert!(text.contains("[ ] MONITORING"));
         assert!(text.contains("[x] PHONES #1"));
         assert!(text.contains("[x] PHONES #2"));
-        assert!(text.contains("[ ] LINE OUT 1-2"));
+        assert!(text.contains("[ ] MAIN OUT 1-2"));
         assert!(text.contains("[x] LINE OUT 3-4"));
         assert!(text.contains("[ ] LINE OUT 5-6"));
         assert!(text.contains("[x] LINE OUT 7-8"));
@@ -1048,7 +1048,7 @@ mod tests {
             "MONITORING",
             "PHONES #1",
             "PHONES #2",
-            "LINE OUT 1-2",
+            "MAIN OUT 1-2",
             "LINE OUT 3-4",
             "LINE OUT 5-6",
             "LINE OUT 7-8",
@@ -1326,7 +1326,7 @@ mod tests {
     }
 
     #[test]
-    fn line_pairs_show_volume_without_mono_or_meter_and_only_line34_has_mute() {
+    fn line_pairs_show_mute_only_when_a_mapping_is_known() {
         let state = OutputState {
             trim: Some(32),
             meter: Some([64, 128]),
@@ -1344,11 +1344,7 @@ mod tests {
                 assert!(text.contains(source.label()));
                 assert!(text.contains("-32 dB"));
                 let upper = text.to_uppercase();
-                assert_eq!(
-                    upper.contains("MUET"),
-                    source == OutputSource::Line34,
-                    "{text}"
-                );
+                assert_eq!(upper.contains("MUET"), source.has_mute_mapping(), "{text}");
                 for label in ["MONO", "VU"] {
                     assert!(!upper.contains(label), "{label} shown at {width}x{height}");
                 }

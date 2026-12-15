@@ -24,10 +24,10 @@ The `dB = -trim` mapping was empirically confirmed by the user for MONITOR on th
 ```sh
 mise install
 mise run build
-mise run control --
-mise run control -- interactive
-mise run control -- trace
-mise run control -- trace --events
+mise run app:launch --
+mise run app:launch -- interactive
+mise run app:launch -- trace
+mise run app:launch -- trace --events
 ```
 
 `mise run release` builds the optimized binary and installs it at `~/.local/bin/remote-828`.
@@ -36,7 +36,7 @@ mise run control -- trace --events
 
 The interface and command-line messages support English, French, Spanish, and German (English is the fallback). Language is autodetected using `LC_ALL`, then `LC_MESSAGES`, then `LANG`; locale suffixes such as `fr_CA.UTF-8` are normalized. On first startup, the app creates `~/.config/remote-828.toml` with the language setting commented out, so system autodetection remains active. Existing `remote-28.toml` files are renamed automatically if the new file does not exist. To force a language, uncomment `language = "fr"` or set it to `en`, `es`, or `de`. A missing or unsupported setting leaves autodetection in effect.
 
-In the panel picker, press Space to toggle outputs, Enter to save the selection, and Esc to cancel. The selected outputs are stored in the same config file, and arrow-key navigation cycles only through them. At least one output must remain enabled. The equivalent config setting is `outputs = ["monitors12", "headphones1"]`; valid identifiers are `monitors12`, `headphones1`, `headphones2`, `line34`, `line56`, `line78`, and `line910`. Each LINE OUT pair has one volume control. Only 3-4 has a mute control confirmed by the user on hardware; the other LINE OUT pairs remain to be mapped and verified (see [TODO](TODO.md)). If the two channels differ, press `a` on that panel to align both to the quieter level before using the arrow keys.
+In the panel picker, press Space to toggle outputs, Enter to save the selection, and Esc to cancel. The selected outputs are stored in the same config file, and arrow-key navigation cycles only through them. At least one output must remain enabled. The equivalent config setting is `outputs = ["monitors12", "headphones1"]`; valid identifiers are `monitors12`, `headphones1`, `headphones2`, `line34`, `line56`, `line78`, and `line910`. Each LINE OUT pair has one volume control. Mute controls are available for all LINE OUT pairs; their observed IDs are `04040000` (1-2), `04040002` (3-4), `04040004` (5-6), `04040006` (7-8), and `04040008` (9-10). Hardware write effects for the newly mapped pairs still need confirmation (see [TODO](TODO.md)). If the two channels differ, press `a` on that panel to align both to the quieter level before using the arrow keys.
 
 Press `t` to open the color-theme picker. Use ↑/↓ to preview MOTU Midnight, Dracula, Nord, Gruvbox Dark, and Tokyo Night on the full interface; Enter saves the selection as `theme = "nord"` in `~/.config/remote-828.toml`, while Esc cancels.
 
@@ -76,7 +76,7 @@ Il n’y a pas de temporisation : des requêtes successives attendant chacune le
 
 Pour 1-2, les identifiants proviennent de la trace fournie et l’utilisateur a confirmé le fonctionnement des écritures sur sa 828 ; la conversion en dB reste à vérifier. La sélection des sorties déjà enregistrée doit être modifiée dans le sélecteur pour ajouter 1-2.
 
-Aucune écriture au démarrage. Si les deux niveaux sont connus mais différents, la TUI affiche les deux niveaux : appuyez sur `a` pour aligner les deux sorties sur la plus faible. L’API accepte alors les consignes absolues (`PUT` ou `set`) mais refuse les variations relatives. Vérifiez les deux niveaux avant de choisir la cible : elle peut augmenter le volume de l’un des canaux. Tant qu’un niveau manque, aucune écriture n’est possible. Dans la TUI, `m` commande le mute de la paire 3-4 uniquement (`04040002`, 1 = muet, 0 = actif). Le mono et les vumètres des sorties LINE OUT ne sont pas confirmés.
+Aucune écriture au démarrage. Si les deux niveaux sont connus mais différents, la TUI affiche les deux niveaux : appuyez sur `a` pour aligner les deux sorties sur la plus faible. L’API accepte alors les consignes absolues (`PUT` ou `set`) mais refuse les variations relatives. Vérifiez les deux niveaux avant de choisir la cible : elle peut augmenter le volume de l’un des canaux. Tant qu’un niveau manque, aucune écriture n’est possible. Dans la TUI, `m` commande le mute de toutes les paires LINE OUT : 1-2 (`04040000`), 3-4 (`04040002`), 5-6 (`04040004`), 7-8 (`04040006`) et 9-10 (`04040008`) ; 1 = muet, 0 = actif. Les écritures des mappings nouvellement observés restent à vérifier sur le matériel. Le mono et les vumètres des sorties LINE OUT ne sont pas confirmés.
 
 Pour chaque casque, les deux canaux doivent d’abord avoir chacun une valeur connue et identique ; sinon le serveur refuse le réglage avec 409 (`unknown_volume`). Après un envoi réussi, les deux canaux sont estimés à la valeur demandée, sans attendre d’écho : les requêtes suivantes restent possibles. Les événements reçus ultérieurement actualisent l’estimation ; si les canaux diffèrent, les réglages sont refusés jusqu’à ce qu’ils concordent. Les événements ne sont pas corrélés aux écritures et ne constituent pas une confirmation. Les messages CueMix déjà disponibles sont traités avant les requêtes, mais un changement externe peut survenir après cette lecture et avant l’écriture : l’estimation peut alors être périmée et écraser ce changement. Un flux continu de messages peut retarder les requêtes. En cas d’échec ou de délai d’écriture dépassé (deux secondes pour l’ensemble des trames, y compris les réponses Pong), ou de déconnexion CueMix, le serveur s’arrête ; une écriture peut avoir été partiellement ou entièrement reçue, notamment sur un casque. Une réponse d’erreur n’est pas garantie : vérifiez le matériel avant de le relancer. Une requête annulée avant son traitement est ignorée ; une annulation après le début du traitement n’annule pas l’écriture.
 
@@ -118,8 +118,8 @@ Chaque connexion reçoit immédiatement les sept volumes en dB, puis les changem
 ### Journaux du serveur
 
 ```sh
-mise run control -- serve --no-logs
-mise run control -- serve --log-level debug
+mise run app:launch -- serve --no-logs
+mise run app:launch -- serve --log-level debug
 ```
 
 Les journaux `REST`, `WS client`, `API` et `CueMix` vont sur la sortie d’erreur. Chaque niveau inclut les précédents :
@@ -146,7 +146,7 @@ L’agent démarre aussitôt et sera chargé à la prochaine ouverture de sessio
 
 ### Tester le volume avec Mise
 
-Démarrez `mise run control -- serve` dans un terminal. Dans un autre, choisissez **une** commande. Ces tests agissent sur la 828 : vérifiez le niveau de départ avant un `PUT`, qui peut augmenter le volume dès la première requête.
+Démarrez `mise run app:launch -- serve` dans un terminal. Dans un autre, choisissez **une** commande. Ces tests agissent sur la 828 : vérifiez le niveau de départ avant un `PUT`, qui peut augmenter le volume dès la première requête.
 
 ```sh
 mise run rest:once POST headphones2 -1        # baisser de 1 dB
@@ -171,7 +171,7 @@ La dernière commande envoie les six cibles sans attendre les réponses, puis le
 
 ## Live protocol trace
 
-Run `mise run control -- trace` to connect as a passive WebSocket client. Trace does not write CueMix parameters or sit between CueMix and the service. By default it prints every received binary frame in hexadecimal; `--raw` explicitly selects this view. For a quieter live view, use `mise run control -- trace --events`: it prints five-byte parameter-event candidates (`4-byte ID + 1-byte value`), labels known IDs, and keeps unknown IDs visible. Other frame lengths are hidden in this mode. This is a heuristic for the observed protocol, not an official MOTU specification; use raw mode to inspect everything.
+Run `mise run app:launch -- trace` to connect as a passive WebSocket client. Trace does not write CueMix parameters or sit between CueMix and the service. By default it prints every received binary frame in hexadecimal; `--raw` explicitly selects this view. For a quieter live view, use `mise run app:launch -- trace --events`: it prints five-byte parameter-event candidates (`4-byte ID + 1-byte value`), labels known IDs, and keeps unknown IDs visible. Other frame lengths are hidden in this mode. This is a heuristic for the observed protocol, not an official MOTU specification; use raw mode to inspect everything.
 
 On this 828, clicking the Headphones #1 mute twice produced these five-byte state events:
 
@@ -199,20 +199,20 @@ The filtered view also labels `0404000a` as `PHONES #1 MUTE` and preserves unkno
 RX EVENT PHONES #1 MUTE [0404000a] = 0x01
 ```
 
-The user confirmed the Headphones #1 trim IDs `1388000f`/`1388000b` and Headphones #2 trim IDs `1388000d`/`13880009`, including paired writes. The user confirms HP1 has no mono control; no HP2 mono mapping is currently known. HP2 mute writes from the app also still need a hardware test. The user confirmed the MONITOR MONO ID `139a0000`, but its hardware effect/polarity and the MONITOR mute ID `139b0000` remain unverified. One-shot `up`, `down`, `mute`, `unmute` and `toggle-mute` accept `--output` (default `monitors12`); `mono-on`, `mono-off` and `toggle-mono` target MONITOR. `toggle-mute` requires a known mute state, whereas `mono-on` and `mono-off` send explicit values without requiring an initial mono state. Volume supports `monitors12`, `headphones1`, `headphones2`, `line12`, `line34`, `line56`, `line78` and `line910`. LINE OUT volume changes require both channels to be known and equal. After sending a volume change, the CLI exits without waiting for hardware confirmation; a successful send does not confirm the resulting hardware level. Mute is available only for `monitors12`, `headphones1`, `headphones2` and `line34`; other pairs are rejected because their mute mappings are unknown.
+The user confirmed the Headphones #1 trim IDs `1388000f`/`1388000b` and Headphones #2 trim IDs `1388000d`/`13880009`, including paired writes. The user confirms HP1 has no mono control; no HP2 mono mapping is currently known. HP2 mute writes from the app also still need a hardware test. The user confirmed the MONITOR MONO ID `139a0000`, but its hardware effect/polarity and the MONITOR mute ID `139b0000` remain unverified. One-shot `up`, `down`, `mute`, `unmute` and `toggle-mute` accept `--output` (default `monitors12`); `mono-on`, `mono-off` and `toggle-mono` target MONITOR. `toggle-mute` requires a known mute state, whereas `mono-on` and `mono-off` send explicit values without requiring an initial mono state. Volume supports `monitors12`, `headphones1`, `headphones2`, `line12`, `line34`, `line56`, `line78` and `line910`. LINE OUT volume changes require both channels to be known and equal. After sending a volume change, the CLI exits without waiting for hardware confirmation; a successful send does not confirm the resulting hardware level. Mute is available for `monitors12`, `headphones1`, `headphones2` and all LINE OUT pairs. The observed LINE OUT mute IDs are `04040000` (`line12`), `04040002` (`line34`), `04040004` (`line56`), `04040006` (`line78`) and `04040008` (`line910`). Newly mapped LINE OUT writes still need hardware verification.
 
 The example device serial is the fictional placeholder `828E0000XX`; replace it with your own serial using `--serial` or `MOTU_SERIAL`. The application defaults to `127.0.0.1:1281`:
 
 ```sh
-mise run control -- --host 192.168.1.20 --port 1281 --serial 828E0000XX interactive
-mise run control -- --host 127.0.0.1 --port 1281 --serial 828E0000XX up
-mise run control -- up --output headphones1
-mise run control -- mute --output line34
-mise run control -- unmute
-mise run control -- toggle-mute --output headphones1
-mise run control -- mono-on
-mise run control -- mono-off
-mise run control -- toggle-mono
+mise run app:launch -- --host 192.168.1.20 --port 1281 --serial 828E0000XX interactive
+mise run app:launch -- --host 127.0.0.1 --port 1281 --serial 828E0000XX up
+mise run app:launch -- up --output headphones1
+mise run app:launch -- mute --output line34
+mise run app:launch -- unmute
+mise run app:launch -- toggle-mute --output headphones1
+mise run app:launch -- mono-on
+mise run app:launch -- mono-off
+mise run app:launch -- toggle-mono
 ```
 
 Connection settings can be supplied through environment variables:
@@ -221,10 +221,10 @@ Connection settings can be supplied through environment variables:
 export MOTU_HOST=127.0.0.1
 export MOTU_PORT=1281
 export MOTU_SERIAL=828E0000XX
-mise run control -- up
+mise run app:launch -- up
 ```
 
-Replace the fictional serial with your own. `MOTU_HOST`, `MOTU_PORT`, and `MOTU_SERIAL` are used unless overridden by the corresponding CLI options. Alternatively, `MOTU_WS_URL='ws://127.0.0.1:1281/828E0000XX'` overrides the complete URL (including CLI connection options). For help, run `mise run control -- --help`.
+Replace the fictional serial with your own. `MOTU_HOST`, `MOTU_PORT`, and `MOTU_SERIAL` are used unless overridden by the corresponding CLI options. Alternatively, `MOTU_WS_URL='ws://127.0.0.1:1281/828E0000XX'` overrides the complete URL (including CLI connection options). For help, run `mise run app:launch -- --help`.
 
 The MONITOR control and the `up`/`down` commands have been confirmed working by the user on their 828. Other CueMix parameters have not yet been validated. See the [CueMix 5 communication protocol](docs/en/cuemix-protocol.md).
 

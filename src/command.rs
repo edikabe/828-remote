@@ -64,7 +64,7 @@ impl OutputSource {
             Self::Line56 => "LINE OUT 5-6",
             Self::Line78 => "LINE OUT 7-8",
             Self::Line910 => "LINE OUT 9-10",
-            Self::Line12 => "LINE OUT 1-2",
+            Self::Line12 => "MAIN OUT 1-2",
         }
     }
 
@@ -87,7 +87,14 @@ impl OutputSource {
     pub const fn has_mute_mapping(self) -> bool {
         matches!(
             self,
-            Self::Monitor | Self::Headphones1 | Self::Headphones2 | Self::Line34
+            Self::Monitor
+                | Self::Headphones1
+                | Self::Headphones2
+                | Self::Line12
+                | Self::Line34
+                | Self::Line56
+                | Self::Line78
+                | Self::Line910
         )
     }
 }
@@ -396,30 +403,18 @@ mod tests {
     }
 
     #[test]
-    fn new_lines_reject_mute_and_mono() {
+    fn line910_mute_is_supported_but_mono_is_not() {
         let mut state = ControlState::default();
-        for source in [
-            OutputSource::Line56,
-            OutputSource::Line78,
-            OutputSource::Line910,
-        ] {
-            assert_eq!(
-                ControlCommand::SetMute {
-                    source,
-                    muted: true
-                }
-                .apply(&mut state),
-                Err(CommandError::UnsupportedMute(source))
-            );
-            assert_eq!(
-                ControlCommand::ToggleMute(source).apply(&mut state),
-                Err(CommandError::UnsupportedMute(source))
-            );
-            assert_eq!(
-                ControlCommand::ToggleMono(source).apply(&mut state),
-                Err(CommandError::UnsupportedMono(source))
-            );
-        }
+        let source = OutputSource::Line910;
+        assert_eq!(
+            ControlCommand::ToggleMute(source).apply(&mut state),
+            Err(CommandError::UnknownMuteState(source))
+        );
+        assert_eq!(
+            ControlCommand::ToggleMono(source).apply(&mut state),
+            Err(CommandError::UnsupportedMono(source))
+        );
+        assert!(source.has_mute_mapping());
         assert_eq!(state, ControlState::default());
     }
 
