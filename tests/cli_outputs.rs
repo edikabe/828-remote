@@ -209,14 +209,12 @@ async fn toggle_mute_does_not_write_when_state_is_unknown() {
 
 #[test]
 fn invalid_outputs_are_rejected_before_connection() {
-    for (command, output) in [("up", "invalid")] {
-        let result = Command::new(env!("CARGO_BIN_EXE_remote-828"))
-            .args([command, "--output", output])
-            .env("MOTU_WS_URL", "ws://127.0.0.1:1")
-            .output()
-            .unwrap();
-        assert!(!result.status.success());
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(error.contains("Unknown output"), "{error}");
-    }
+    let result = Command::new(env!("CARGO_BIN_EXE_remote-828"))
+        .args(["up", "--output", "invalid"])
+        .env("MOTU_WS_URL", "ws://127.0.0.1:1")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("Unknown output"), "{error}");
 }
